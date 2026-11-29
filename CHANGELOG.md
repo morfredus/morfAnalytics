@@ -3,6 +3,12 @@
 Le format s'inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 et du [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [0.86.0] - 2026-11-29
+
+### Added
+
+- **GitHub fallback from morfCollector** when SiteWatch stayed closed: `GitHubAnalyticsModule::poll()` reads the objects the collector has not yet seen consumed (`consumed=false`) and imports them without ever overwriting a day already provided by SiteWatch. The next SiteWatch publication purges the fallback objects whose last day (`period.to`) it covers, and a tombstone (`github_fallback_objects`) prevents re-importing them: no duplicate. SiteWatch stays the source of truth. Web logs have no fallback (they are only analysed through SiteWatch).
+
 ## [0.85.0] - 2026-11-27
 
 ### Added

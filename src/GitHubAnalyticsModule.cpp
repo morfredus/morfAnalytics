@@ -143,7 +143,15 @@ QByteArray GitHubAnalyticsModule::httpGet(const QString& url, int timeoutMs, int
 }
 
 void GitHubAnalyticsModule::poll() {
-    // Plus de tirage depuis morfCollector : SiteWatch pousse la verite consolidee.
+    // SiteWatch fait foi et POUSSE la verite consolidee. Ce tirage n'est qu'un REPLI
+    // quand SiteWatch est reste ferme : on lit seulement les objets que le collecteur
+    // n'a pas encore vu consommes (consumed=false), sans jamais ecraser un jour deja
+    // connu ; la prochaine publication de SiteWatch purge ce repli (zero doublon).
+    if (!m_store)
+        return;
+    const QStringList collectors = activeCollectors();
+    for (const QString& base : collectors)
+        importFrom(base);
 }
 
 bool GitHubAnalyticsModule::ingestAuthority(const QJsonObject& payload) {
@@ -197,6 +205,9 @@ void GitHubAnalyticsModule::importFrom(const QString& baseUrl) {
             const QString oid = ov.toObject().value(QStringLiteral("object_id")).toString();
             if (oid.isEmpty() || m_store->hasObject(oid))
                 continue;
+            // Consomme = SiteWatch le detient deja : il arrivera par sa publication.
+            if (ov.toObject().value(QStringLiteral("consumed")).toBool())
+                continue;
             const QByteArray raw = httpGet(
                 baseUrl + QStringLiteral("/objects/") + QString::fromUtf8(QUrl::toPercentEncoding(oid)),
                 20000, status);
@@ -205,7 +216,7 @@ void GitHubAnalyticsModule::importFrom(const QString& baseUrl) {
             const QJsonObject snap = QJsonDocument::fromJson(raw).object();
             if (snap.value(QStringLiteral("contract")).toString() != QLatin1String("github-traffic/1"))
                 continue;
-            if (m_store->importSnapshot(oid, snap))
+            if (m_store->importSnapshot(oid, snap, true))
                 ++m_imported;
             else
                 m_lastError = m_store->lastError();

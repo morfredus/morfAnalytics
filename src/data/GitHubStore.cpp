@@ -126,6 +126,10 @@ bool GitHubStore::open() {
         " asset_id INTEGER NOT NULL, name TEXT, canonical_name TEXT,"
         " platform TEXT, architecture TEXT,"
         " PRIMARY KEY (full_name, asset_id))",
+        // Objets verses en REPLI depuis morfCollector (SiteWatch absent). Suivis pour
+        // etre purges des que la verite SiteWatch couvre leurs jours (zero doublon).
+        "CREATE TABLE IF NOT EXISTS github_fallback_objects ("
+        " object_id TEXT PRIMARY KEY, full_name TEXT NOT NULL, period_to TEXT)",
         "CREATE TABLE IF NOT EXISTS github_asset_download_snapshots ("
         " object_id TEXT NOT NULL, full_name TEXT, asset_id INTEGER NOT NULL,"
         " collected_at TEXT, download_count INTEGER NOT NULL, delta INTEGER,"
@@ -147,7 +151,10 @@ void GitHubStore::close() {
 
 bool GitHubStore::hasObject(const QString& objectId) const {
     QSqlQuery q(m_db);
-    q.prepare(QStringLiteral("SELECT 1 FROM github_collection_runs WHERE object_id = ?"));
+    q.prepare(QStringLiteral(
+        "SELECT 1 FROM github_collection_runs WHERE object_id = ? "
+        "UNION SELECT 1 FROM github_fallback_objects WHERE object_id = ?"));
+    q.addBindValue(objectId);
     q.addBindValue(objectId);
     return q.exec() && q.next();
 }
@@ -164,7 +171,8 @@ qint64 GitHubStore::previousDownloadCount(const QString& fullName, qint64 assetI
     return -1;
 }
 
-bool GitHubStore::importSnapshot(const QString& objectId, const QJsonObject& snap) {
+bool GitHubStore::importSnapshot(const QString& objectId, const QJsonObject& snap,
+                                 bool fallback) {
     if (!isOpen() || objectId.isEmpty())
         return false;
     if (hasObject(objectId))
@@ -222,11 +230,13 @@ bool GitHubStore::importSnapshot(const QString& objectId, const QJsonObject& sna
             QString day = d.value(QStringLiteral("timestamp")).toString().left(10);
             if (day.size() < 10) continue;
             QSqlQuery u(m_db);
+            // Repli : la verite SiteWatch (deja posee) n'est JAMAIS ecrasee.
             u.prepare(QStringLiteral(
                 "INSERT INTO github_traffic_daily(full_name, metric, day, count, uniques) "
-                "VALUES(?,?,?,?,?) "
-                "ON CONFLICT(full_name, metric, day) DO UPDATE SET "
-                "count=excluded.count, uniques=excluded.uniques"));
+                "VALUES(?,?,?,?,?) ")
+                + (fallback ? QStringLiteral("ON CONFLICT(full_name, metric, day) DO NOTHING")
+                            : QStringLiteral("ON CONFLICT(full_name, metric, day) DO UPDATE SET "
+                                             "count=excluded.count, uniques=excluded.uniques")));
             u.addBindValue(full);
             u.addBindValue(metric);
             u.addBindValue(day);
@@ -373,6 +383,17 @@ bool GitHubStore::importSnapshot(const QString& objectId, const QJsonObject& sna
     q.addBindValue(lastTag);
     q.addBindValue(QDateTime::currentSecsSinceEpoch());
     if (!q.exec()) { m_lastError = q.lastError().text(); m_db.rollback(); return false; }
+
+    if (fallback) {
+        QSqlQuery fb(m_db);
+        fb.prepare(QStringLiteral(
+            "INSERT OR IGNORE INTO github_fallback_objects(object_id, full_name, period_to) "
+            "VALUES(?,?,?)"));
+        fb.addBindValue(objectId);
+        fb.addBindValue(full);
+        fb.addBindValue(period.value(QStringLiteral("to")).toString());
+        if (!fb.exec()) { m_lastError = fb.lastError().text(); m_db.rollback(); return false; }
+    }
 
     if (!m_db.commit()) {
         m_lastError = m_db.lastError().text();
@@ -727,6 +748,38 @@ bool GitHubStore::ingestAuthority(const QJsonObject& payload) {
             u.addBindValue(static_cast<qint64>(d.value(QStringLiteral("count")).toDouble()));
             u.addBindValue(static_cast<qint64>(d.value(QStringLiteral("uniques")).toDouble()));
             if (!u.exec()) { m_lastError = u.lastError().text(); m_db.rollback(); return false; }
+        }
+
+        // SiteWatch fait foi : les objets verses en repli depuis le collecteur dont la
+        // derniere journee (period.to) est couverte par ses jours quotidiens sont
+        // purges (runs, instantanes, listes, deltas). Une journee P n'apparait dans
+        // l'autorite que si un instantane collecte le jour P (ou apres) y est entre.
+        QString maxDay;
+        for (const QJsonValue& dv : repo.value(QStringLiteral("daily")).toArray())
+            maxDay = qMax(maxDay, dv.toObject().value(QStringLiteral("day")).toString());
+        if (!maxDay.isEmpty()) {
+            QSqlQuery fb(m_db);
+            fb.prepare(QStringLiteral(
+                "SELECT object_id FROM github_fallback_objects "
+                "WHERE full_name=? AND period_to<>'' AND period_to<=?"));
+            fb.addBindValue(full);
+            fb.addBindValue(maxDay);
+            QStringList covered;
+            if (fb.exec())
+                while (fb.next()) covered << fb.value(0).toString();
+            static const char* tables[] = {
+                "github_collection_runs", "github_traffic_snapshots", "github_popular_paths",
+                "github_referrers", "github_asset_download_snapshots"};
+            // La ligne github_fallback_objects reste (pierre tombale) : hasObject() dit
+            // ainsi « deja vu » et le repli ne reimporte pas un objet purge.
+            for (const QString& id : covered)
+                for (const char* t : tables) {
+                    QSqlQuery del(m_db);
+                    del.prepare(QStringLiteral("DELETE FROM %1 WHERE object_id=?")
+                                    .arg(QLatin1String(t)));
+                    del.addBindValue(id);
+                    del.exec();
+                }
         }
 
         const QString collectedAt = published.isEmpty()

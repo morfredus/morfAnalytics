@@ -178,6 +178,46 @@ int main(int argc, char** argv) {
     if (ingestStore.deleteRepository(QString()))
         return fail("identifiant vide refuse");
 
+    // Repli collecteur : n'ecrase pas la verite SiteWatch, puis est purge sans doublon.
+    QTemporaryDir tmpFb;
+    GitHubStore fb(tmpFb.path() + QStringLiteral("/github.sqlite"));
+    if (!fb.open())
+        return fail("fallback open");
+    auto authFor = [](int viewsDay19, const char* maxDay) {
+        return QJsonObject{
+            {QStringLiteral("contract"), QStringLiteral("sitewatch-github/1")},
+            {QStringLiteral("published_at"), QStringLiteral("2026-08-21T01:00:00Z")},
+            {QStringLiteral("repositories"), QJsonArray{QJsonObject{
+                {QStringLiteral("full_name"), QStringLiteral("morfredus/morfCollector")},
+                {QStringLiteral("stars"), 1},
+                {QStringLiteral("daily"), QJsonArray{
+                    QJsonObject{{QStringLiteral("metric"), QStringLiteral("views")},
+                                {QStringLiteral("day"), QStringLiteral("2026-08-19")},
+                                {QStringLiteral("count"), viewsDay19}, {QStringLiteral("uniques"), 1}},
+                    QJsonObject{{QStringLiteral("metric"), QStringLiteral("views")},
+                                {QStringLiteral("day"), QString::fromUtf8(maxDay)},
+                                {QStringLiteral("count"), 1}, {QStringLiteral("uniques"), 1}}}},
+            }}},
+        };
+    };
+    if (!fb.ingestAuthority(authFor(99, "2026-08-18")))
+        return fail("fallback authority");
+    // Le repli (jour 19 = 10) ne doit pas ecraser la verite (99).
+    if (!fb.importSnapshot(QStringLiteral("fb-1"), sampleSnap("2026-08-20T02:30:00Z", 10, 5), true))
+        return fail("fallback import");
+    if (fb.overview().value(QStringLiteral("views_total")).toDouble() != 100)
+        return fail("le repli ne doit pas ecraser un jour deja pose par SiteWatch");
+    // SiteWatch publie ensuite la journee 20 (= period.to) : le repli est purge...
+    if (!fb.ingestAuthority(authFor(99, "2026-08-20")))
+        return fail("fallback authority 2");
+    // ... mais reste deja vu : pas de reimport au prochain tirage.
+    if (!fb.hasObject(QStringLiteral("fb-1")))
+        return fail("pierre tombale du repli");
+    if (!fb.importSnapshot(QStringLiteral("fb-1"), sampleSnap("2026-08-20T02:30:00Z", 10, 5), true))
+        return fail("reimport repli idempotent");
+    if (fb.overview().value(QStringLiteral("views_total")).toDouble() != 101)
+        return fail("zero doublon apres purge du repli");
+
     std::fprintf(stdout, "ok\n");
     return 0;
 }

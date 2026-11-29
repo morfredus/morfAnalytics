@@ -34,7 +34,9 @@ public:
 
     bool hasObject(const QString& objectId) const;
     // Import idempotent : un object_id deja vu ne produit aucun doublon.
-    bool importSnapshot(const QString& objectId, const QJsonObject& snap);
+    // `fallback` = verse en repli (collecteur, SiteWatch absent) : n'ecrase jamais un jour
+    // deja pose, et reste purgeable quand la verite SiteWatch couvre ces jours.
+    bool importSnapshot(const QString& objectId, const QJsonObject& snap, bool fallback = false);
     // Verite SiteWatch : ecrase la copie d'analyse (jamais GitHub ni le collecteur).
     bool ingestAuthority(const QJsonObject& payload);
 
