@@ -193,6 +193,14 @@ if(MA_BUILD_TESTS)
     target_link_libraries(sitewatchalertstore_test PRIVATE morfAnalytics)
     add_test(NAME sitewatchalertstore COMMAND sitewatchalertstore_test)
 
+    add_executable(monitorstore_rollup_test test/monitorstore_rollup_test.cpp)
+    target_link_libraries(monitorstore_rollup_test PRIVATE morfAnalytics)
+    add_test(NAME monitorstore_rollup COMMAND monitorstore_rollup_test)
+
+    add_executable(github_poll_async_test test/github_poll_async_test.cpp)
+    target_link_libraries(github_poll_async_test PRIVATE morfAnalytics)
+    add_test(NAME github_poll_async COMMAND github_poll_async_test)
+
     add_executable(meteoevents_test test/meteoevents_test.cpp)
     target_link_libraries(meteoevents_test PRIVATE morfAnalytics)
     add_test(NAME meteoevents COMMAND meteoevents_test)

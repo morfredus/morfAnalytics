@@ -143,8 +143,14 @@ void MonitorModule::poll() {
 
     // Rétention : au plus une fois par jour, supprimer les relevés bruts au-delà de
     // l'horizon configuré. Borne la base sur une machine modeste. 0 => illimité.
+    // Agregats horaires : travail borne (12 h max par passage), le rattrapage initial
+    // s'etale sur quelques polls au lieu de figer le service.
+    if (m_store)
+        m_store->rollupStep(now, 12);
     if (m_store && m_retentionDays > 0) {
-        if (now - m_lastPurgeAt > 86400) {
+        // Toutes les heures (et non plus une fois par jour) : chaque purge ne retire
+        // qu'une heure de releves, au lieu d'un gros DELETE quotidien qui bloquait le fil.
+        if (now - m_lastPurgeAt > 3600) {
             m_lastPurgeAt = now;
             m_store->purgeSamplesBefore(now - static_cast<qint64>(m_retentionDays) * 86400);
         }

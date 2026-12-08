@@ -2,7 +2,7 @@
 
 *Read in another language: **English** (this document) · [Français](README.fr.md).*
 
-[![Version](https://img.shields.io/badge/version-0.86.2-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.87.1-blue)](CHANGELOG.md)
 ![C++](https://img.shields.io/badge/C%2B%2B-17-00599C?logo=cplusplus)
 ![Qt](https://img.shields.io/badge/Qt-6-41CD52?logo=qt)
 ![Build](https://img.shields.io/badge/CMake-3.21+-064F8C?logo=cmake)
@@ -154,7 +154,8 @@ a 24 h event chronology, availability/incident trend charts and a quarterly tabl
 That memory is owned by morfMonitor; morfAnalytics only reads and represents it.
 Samples are stored in `/var/lib/morfsystem/morfanalytics/monitor.sqlite`, with a
 configurable raw-sample retention (`retention_days`, 90 by default; `0` = keep
-forever) as a first step before tiered compaction. **Activities** are historised
+forever). Each completed hour is also summarised in small hourly aggregates (kept
+without limit, they survive the raw purge): the 30/90-day views read those instead of millions of raw rows. **Activities** are historised
 too: any component that knows what it is doing posts one to
 `POST /api/monitor/activity`. **Compilations** are the first case: morfDeploy emits
 one per build (set `MORFANALYTICS_ACTIVITY_URL` on the build machine). JSON integer

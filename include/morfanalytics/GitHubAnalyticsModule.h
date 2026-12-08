@@ -8,12 +8,15 @@
 #include "morfanalytics/IModule.h"
 
 #include <QHash>
+#include <QPointer>
 #include <QJsonObject>
 #include <QStringList>
+#include <functional>
 #include <memory>
 
 class QTimer;
 class QNetworkAccessManager;
+class QNetworkReply;
 class QUdpSocket;
 
 namespace morfanalytics {
@@ -47,8 +50,15 @@ private slots:
 
 private:
     QStringList activeCollectors() const;
+    // Tirage de repli ASYNCHRONE : une seule requete en vol a la fois, chainee par des
+    // rappels. Aucune boucle d'evenements imbriquee : le service reste reactif
+    // (/healthz, pages) pendant qu'un collecteur lent ou injoignable repond.
+    void get(const QString& url, int timeoutMs, std::function<void(int, QByteArray)> done);
+    void nextCollector();
     void importFrom(const QString& baseUrl);
-    static QByteArray httpGet(const QString& url, int timeoutMs, int& status);
+    void nextSource();
+    void nextObject();
+    void endPoll();
 
     QStringList m_collectors;
     QString     m_dbPath;
@@ -61,6 +71,16 @@ private:
     std::unique_ptr<GitHubStore> m_store;
     QTimer* m_timer = nullptr;
     QUdpSocket* m_beacon = nullptr;
+
+    // Etat du tirage en cours (voir poll()).
+    QNetworkAccessManager* m_nam = nullptr;
+    QPointer<QNetworkReply> m_reply;
+    bool        m_polling = false;
+    quint64     m_generation = 0;      // change a stop() : les rappels en vol s'abandonnent
+    QStringList m_collectorQueue;      // collecteurs restant a interroger
+    QString     m_base;                // collecteur en cours
+    QStringList m_sourceQueue;         // sources github-traffic (ids encodes) restantes
+    QStringList m_objectQueue;         // objets a importer (ids bruts) restants
 };
 
 } // namespace morfanalytics

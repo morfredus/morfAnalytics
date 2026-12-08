@@ -2,7 +2,7 @@
 
 *Lire dans une autre langue : [English](README.md) · **Français** (ce document).*
 
-[![Version](https://img.shields.io/badge/version-0.86.2-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.87.1-blue)](CHANGELOG.md)
 ![C++](https://img.shields.io/badge/C%2B%2B-17-00599C?logo=cplusplus)
 ![Qt](https://img.shields.io/badge/Qt-6-41CD52?logo=qt)
 ![Build](https://img.shields.io/badge/CMake-3.21+-064F8C?logo=cmake)
@@ -175,8 +175,10 @@ et plusieurs cases se cumulent.
   morfMonitor ; morfAnalytics ne fait que la lire et la représenter. Les relevés
   (ressources) sont historisés dans
   `/var/lib/morfsystem/morfanalytics/monitor.sqlite`, avec une rétention configurable des
-  relevés bruts (`retention_days`, 90 j par défaut ; `0` = illimité), première étape
-  avant la compaction par paliers. Les **activités** sont aussi historisées : tout
+  relevés bruts (`retention_days`, 90 j par défaut ; `0` = illimité), chaque heure
+  révolue est aussi résumée dans de petits agrégats horaires (conservés sans limite, ils
+  survivent à la purge du brut) : les vues 30/90 jours les lisent au lieu de millions de
+  relevés bruts. Les **activités** sont aussi historisées : tout
   composant qui sait ce qu'il fait en signale une à `POST /api/monitor/activity`. Les
   **compilations** sont le premier cas - morfDeploy en émet une par build (définir
   `MORFANALYTICS_ACTIVITY_URL` sur la machine de build). Les horodatages `start` /

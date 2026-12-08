@@ -139,6 +139,20 @@ bool GitHubStore::open() {
         if (!exec(QString::fromUtf8(sql)))
             return false;
     }
+    // Index : sans eux, chaque somme « par depot » (vue d'ensemble, alertes apres un
+    // push SiteWatch) relit les ~128 000 instantanes de telechargement pour CHAQUE depot.
+    // Mesure sur le Pi : /github/data 2,6 s -> quelques dizaines de ms. Le service etant
+    // mono-fil, ces secondes figeaient /healthz et declenchaient « morfAnalytics defaillant ».
+    // L'index sur les instantanes couvre (full_name, asset_id, delta) : pas de lecture de table.
+    const char* indexes[] = {
+        "CREATE INDEX IF NOT EXISTS idx_gh_dl_repo ON github_asset_download_snapshots"
+        "(full_name, asset_id, delta)",
+        "CREATE INDEX IF NOT EXISTS idx_gh_runs_repo ON github_collection_runs"
+        "(full_name, collected_at)",
+        "CREATE INDEX IF NOT EXISTS idx_gh_fallback_repo ON github_fallback_objects(full_name)"
+    };
+    for (const char* sql : indexes)
+        exec(QString::fromUtf8(sql)); // echec non fatal : le service marche, juste plus lentement
     return true;
 }
 

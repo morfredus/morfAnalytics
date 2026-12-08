@@ -37,6 +37,11 @@ bool SiteWatchAlertStore::ensureSchema() {
         "key TEXT PRIMARY KEY, site_id TEXT NOT NULL, rule TEXT, level TEXT,"
         "day TEXT, title TEXT, message TEXT, created_at INTEGER NOT NULL,"
         "notified INTEGER NOT NULL DEFAULT 0)",
+        // Historique par site (tri par date), alertes a renvoyer, compte recent : sans
+        // index, chaque lecture balaye toute la table, qui ne fait que grossir.
+        "CREATE INDEX IF NOT EXISTS idx_sitewatch_alert_site_time "
+        "ON sitewatch_alert(site_id, created_at DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_sitewatch_alert_time ON sitewatch_alert(created_at)",
         "CREATE TABLE IF NOT EXISTS sitewatch_alert_baseline ("
         "site_id TEXT PRIMARY KEY, created_at INTEGER NOT NULL)",
         "CREATE TABLE IF NOT EXISTS sitewatch_setting ("

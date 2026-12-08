@@ -8,7 +8,6 @@
 #include "morfanalytics/data/GitHubStore.h"
 
 #include <QDateTime>
-#include <QEventLoop>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkAccessManager>
@@ -61,6 +60,12 @@ bool GitHubAnalyticsModule::start() {
 }
 
 void GitHubAnalyticsModule::stop() {
+    // Invalide les rappels en vol puis coupe la requete courante : plus aucun rappel
+    // ne touchera le magasin ferme ci-dessous.
+    ++m_generation;
+    m_polling = false;
+    m_collectorQueue.clear(); m_sourceQueue.clear(); m_objectQueue.clear();
+    if (m_reply) m_reply->abort();
     if (m_timer) { m_timer->stop(); m_timer->deleteLater(); m_timer = nullptr; }
     if (m_beacon) { m_beacon->close(); m_beacon->deleteLater(); m_beacon = nullptr; }
     m_store.reset();
@@ -123,23 +128,22 @@ void GitHubAnalyticsModule::onBeaconDatagram() {
     }
 }
 
-QByteArray GitHubAnalyticsModule::httpGet(const QString& url, int timeoutMs, int& status) {
-    QNetworkAccessManager nam;
-    QNetworkRequest req((QUrl(url)));
-    QNetworkReply* reply = nam.get(req);
-    QEventLoop loop;
-    QTimer timer;
-    timer.setSingleShot(true);
-    QObject::connect(&timer, &QTimer::timeout, &loop, &QEventLoop::quit);
-    QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
-    timer.start(timeoutMs);
-    loop.exec();
-    if (!timer.isActive() && reply->isRunning())
-        reply->abort();
-    status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-    const QByteArray body = reply->readAll();
-    reply->deleteLater();
-    return body;
+void GitHubAnalyticsModule::get(const QString& url, int timeoutMs,
+                                std::function<void(int, QByteArray)> done) {
+    if (!m_nam) m_nam = new QNetworkAccessManager(this);
+    QNetworkRequest req{QUrl(url)};
+    req.setTransferTimeout(timeoutMs);
+    QNetworkReply* reply = m_nam->get(req);
+    m_reply = reply;
+    const quint64 gen = m_generation;
+    connect(reply, &QNetworkReply::finished, this, [this, reply, gen, done = std::move(done)] {
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QByteArray body = reply->readAll();
+        reply->deleteLater();
+        if (gen != m_generation)   // stop() est passe par la : on abandonne
+            return;
+        done(status, body);
+    });
 }
 
 void GitHubAnalyticsModule::poll() {
@@ -147,11 +151,22 @@ void GitHubAnalyticsModule::poll() {
     // quand SiteWatch est reste ferme : on lit seulement les objets que le collecteur
     // n'a pas encore vu consommes (consumed=false), sans jamais ecraser un jour deja
     // connu ; la prochaine publication de SiteWatch purge ce repli (zero doublon).
-    if (!m_store)
+    // Un tirage encore en cours (collecteur lent) n'est jamais double par le suivant.
+    if (!m_store || m_polling)
         return;
-    const QStringList collectors = activeCollectors();
-    for (const QString& base : collectors)
-        importFrom(base);
+    m_polling = true;
+    m_collectorQueue = activeCollectors();
+    nextCollector();
+}
+
+void GitHubAnalyticsModule::endPoll() {
+    m_polling = false;
+    m_collectorQueue.clear(); m_sourceQueue.clear(); m_objectQueue.clear();
+}
+
+void GitHubAnalyticsModule::nextCollector() {
+    if (!m_store || m_collectorQueue.isEmpty()) { endPoll(); return; }
+    importFrom(m_collectorQueue.takeFirst());
 }
 
 bool GitHubAnalyticsModule::ingestAuthority(const QJsonObject& payload) {
@@ -183,45 +198,63 @@ QStringList GitHubAnalyticsModule::repositoryNames() const {
 }
 
 void GitHubAnalyticsModule::importFrom(const QString& baseUrl) {
-    if (!m_store)
-        return;
-    int status = 0;
-    const QJsonObject sources = QJsonDocument::fromJson(
-        httpGet(baseUrl + QStringLiteral("/sources"), 8000, status)).object();
-    if (status != 200) {
-        m_lastError = QStringLiteral("collecteur injoignable : %1").arg(baseUrl);
-        return;
-    }
-    for (const QJsonValue& v : sources.value(QStringLiteral("sources")).toArray()) {
-        const QJsonObject s = v.toObject();
-        if (s.value(QStringLiteral("connector")).toString() != QLatin1String("github-traffic"))
-            continue;
-        const QString sid = s.value(QStringLiteral("source_id")).toString();
-        const QString enc = QString::fromUtf8(QUrl::toPercentEncoding(sid));
-        const QJsonObject objs = QJsonDocument::fromJson(
-            httpGet(baseUrl + QStringLiteral("/sources/") + enc + QStringLiteral("/objects"),
-                    8000, status)).object();
-        for (const QJsonValue& ov : objs.value(QStringLiteral("objects")).toArray()) {
-            const QString oid = ov.toObject().value(QStringLiteral("object_id")).toString();
-            if (oid.isEmpty() || m_store->hasObject(oid))
-                continue;
-            // Consomme = SiteWatch le detient deja : il arrivera par sa publication.
-            if (ov.toObject().value(QStringLiteral("consumed")).toBool())
-                continue;
-            const QByteArray raw = httpGet(
-                baseUrl + QStringLiteral("/objects/") + QString::fromUtf8(QUrl::toPercentEncoding(oid)),
-                20000, status);
-            if (status != 200)
-                continue;
-            const QJsonObject snap = QJsonDocument::fromJson(raw).object();
-            if (snap.value(QStringLiteral("contract")).toString() != QLatin1String("github-traffic/1"))
-                continue;
-            if (m_store->importSnapshot(oid, snap, true))
-                ++m_imported;
-            else
-                m_lastError = m_store->lastError();
+    m_base = baseUrl;
+    get(baseUrl + QStringLiteral("/sources"), 8000, [this, baseUrl](int status, QByteArray body) {
+        if (status != 200) {
+            m_lastError = QStringLiteral("collecteur injoignable : %1").arg(baseUrl);
+            nextCollector();   // un collecteur muet ne bloque pas les suivants
+            return;
         }
-    }
+        m_sourceQueue.clear();
+        const QJsonObject sources = QJsonDocument::fromJson(body).object();
+        for (const QJsonValue& v : sources.value(QStringLiteral("sources")).toArray()) {
+            const QJsonObject s = v.toObject();
+            if (s.value(QStringLiteral("connector")).toString() != QLatin1String("github-traffic"))
+                continue;
+            m_sourceQueue << QString::fromUtf8(QUrl::toPercentEncoding(
+                s.value(QStringLiteral("source_id")).toString()));
+        }
+        nextSource();
+    });
+}
+
+void GitHubAnalyticsModule::nextSource() {
+    if (!m_store || m_sourceQueue.isEmpty()) { nextCollector(); return; }
+    const QString enc = m_sourceQueue.takeFirst();
+    get(m_base + QStringLiteral("/sources/") + enc + QStringLiteral("/objects"), 8000,
+        [this](int, QByteArray body) {
+            m_objectQueue.clear();
+            for (const QJsonValue& ov : QJsonDocument::fromJson(body).object()
+                                            .value(QStringLiteral("objects")).toArray()) {
+                const QJsonObject o = ov.toObject();
+                const QString oid = o.value(QStringLiteral("object_id")).toString();
+                if (oid.isEmpty() || m_store->hasObject(oid))
+                    continue;
+                // Consomme = SiteWatch le detient deja : il arrivera par sa publication.
+                if (o.value(QStringLiteral("consumed")).toBool())
+                    continue;
+                m_objectQueue << oid;
+            }
+            nextObject();
+        });
+}
+
+void GitHubAnalyticsModule::nextObject() {
+    if (!m_store || m_objectQueue.isEmpty()) { nextSource(); return; }
+    const QString oid = m_objectQueue.takeFirst();
+    get(m_base + QStringLiteral("/objects/") + QString::fromUtf8(QUrl::toPercentEncoding(oid)), 20000,
+        [this, oid](int status, QByteArray raw) {
+            if (status == 200) {
+                const QJsonObject snap = QJsonDocument::fromJson(raw).object();
+                if (snap.value(QStringLiteral("contract")).toString() == QLatin1String("github-traffic/1")) {
+                    if (m_store->importSnapshot(oid, snap, true))
+                        ++m_imported;
+                    else
+                        m_lastError = m_store->lastError();
+                }
+            }
+            nextObject();
+        });
 }
 
 } // namespace morfanalytics

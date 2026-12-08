@@ -93,7 +93,22 @@ public:
     // la base sur une machine modeste. Étape simple ; la compaction par paliers
     // (rollups + mémoire remarquable) viendra ensuite. Renvoie le nombre de lignes
     // supprimées (machine + service), ou -1 en cas d'erreur.
+    // Ne supprime JAMAIS une heure pas encore agregee (voir rollupStep) : la purge
+    // est bornee par rolledTo(), l'historique long survit dans les agregats horaires.
     qint64 purgeSamplesBefore(qint64 cutoffTs);
+
+    // --- Agregats horaires ---------------------------------------------------
+    // Les pages 30 j / 90 j relisaient des millions de releves bruts (serviceStats
+    // 90 j : 12 s sur le Pi, service mono-fil donc fige). On resume chaque heure
+    // revolue en une ligne par (machine) et par (machine, service) : sommes, comptes
+    // et maximums, de quoi retrouver EXACTEMENT moyenne et max du brut. Les agregats
+    // sont minuscules (quelques dizaines de milliers de lignes par an) et gardes sans
+    // limite : ils survivent a la purge du brut.
+    // Traite au plus `maxHours` heures revolues par appel (travail borne, a appeler a
+    // chaque poll : le rattrapage initial s'etale). Renvoie true si du travail a ete fait.
+    bool rollupStep(qint64 nowSec, int maxHours = 24);
+    // Frontiere (secondes) : toutes les heures [0, rolledTo) sont agregees. 0 = rien.
+    qint64 rolledTo() const;
 
     // --- Activités (compilations, indexations…) -----------------------------
     // Une activité est signalée par le composant qui la connaît (§34) : on ne la

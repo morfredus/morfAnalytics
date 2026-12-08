@@ -3,6 +3,27 @@
 Le format s'inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 et du [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [0.87.1] - 2026-12-09
+
+### Fixed
+
+- GitHub fallback poll is now asynchronous: one request in flight at a time, chained by callbacks, instead of nested event loops (up to 8 s per collector, 20 s per object, sequential). The old loops let timers and HTTP handlers re-enter the poll while it ran, and a `stop()` during a poll could close the store under it. A silent collector no longer holds back the others, a poll still running is never doubled by the next tick, and `stop()` aborts the request in flight. New test with a fake local collector (import, responsiveness with a silent collector, clean stop).
+
+## [0.87.0] - 2026-12-08
+
+### Changed
+
+- Monitor store: completed hours are summarised into hourly aggregates (`sample_machine_hour`, `sample_service_hour`, kept without limit). Sums, counts and maxima give exactly the same averages and maxima as the raw rows (covered by a new test). The service-consumption view over 90 days read 4.7 M raw rows (12 s on the Pi, freezing the single-threaded service); it now reads about 20,000 aggregate rows. Series with at least one hour per point use the aggregates too. Catch-up after the update is spread over a few polls (12 h per poll).
+- Monitor retention now runs hourly instead of daily, per machine so it uses the primary key instead of scanning the whole table, and never deletes an hour that is not aggregated yet.
+- Monitor store: drop the unused `idx_ss_svc` index (smaller database, cheaper inserts).
+- SiteWatch alert store: add indexes for the history, the retry queue and the recent-alert count.
+
+## [0.86.3] - 2026-12-08
+
+### Fixed
+
+- GitHub store: add missing SQLite indexes (download snapshots by repository, collection runs by repository). Per-repository sums scanned ~128,000 rows per repository: the GitHub page took 2.6 s to load on the Pi, and each SiteWatch push to /github/ingest froze the single-threaded service for several seconds, which triggered the "morfAnalytics defaillant" alert (every hour or two, at :47). Indexes are created on open, no migration needed.
+
 ## [0.86.2] - 2026-12-07
 
 ### Fixed
