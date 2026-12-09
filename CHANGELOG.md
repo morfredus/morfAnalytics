@@ -3,6 +3,43 @@
 Le format s'inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 et du [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [0.90.0] - 2026-12-09
+
+### Added
+
+- Weather page: an "À retenir" block under "En un coup d'œil", in plain sentences, warnings first: stale or failed collection (outdoor and indoor), local alerts (heat, dry air, fog, frost, fast pressure drop) and diagnosis levels, gap to the day's normal, indoor comfort with the inside/outside difference, reliability of the last forecasts, records broken in the last 3 days, incomplete days that weaken the statistics. A green line says so when no local alert is active.
+- The temperature, humidity and pressure cards carry a small gauge.
+
+### Changed
+
+- The "À surveiller" line of the summary moved into the new block.
+
+## [0.89.0] - 2026-12-09
+
+### Added
+
+- Monitor page: an "À retenir" block in plain sentences (machine offline or silent, temperature, average and peak CPU, memory and swap, full disk, recent reboot, heaviest services, builds and failures, incidents of the day, service crashes of the last 24 h, availability). Warnings come first; when nothing is wrong, a green verdict says so.
+- Overview figures carry a gauge and a colour level (green, orange, red) for CPU, memory, temperature and storage, plus a help tooltip (ⓘ) explaining each one.
+- New 90-day period button, now cheap thanks to the hourly aggregates.
+
+## [0.88.0] - 2026-12-09
+
+### Added
+
+- GitHub page: an "À retenir" block at the top, in plain sentences computed on the selected period (views trend against the previous period, repository concentrating most views, dominant download platform, repositories with stale data, idle repositories, traffic peak, main referrer, recent alerts to look at). Warnings come first. The repository view has its own block (stale data, last release, most downloaded file, peak, referrer, top page).
+- The four main figures (views, clones, downloads, stars) are larger, with a help tooltip (ⓘ) explaining what each one really counts.
+- A small bar under each repository's views in the table shows its share against the most viewed repository.
+
+### Changed
+
+- Shorter, simpler introduction text on the GitHub page.
+
+## [0.87.2] - 2026-12-09
+
+### Changed
+
+- GitHub page: downloads by platform are now a pie chart (largest slice pulled out, legend with counts and percentages, one colour per platform) instead of horizontal bars.
+
 ## [0.87.1] - 2026-12-09
 
 ### Fixed

@@ -1559,6 +1559,18 @@ QByteArray HttpServer::landingPage() {
   .quick .qlabel { display: block; font-size: .78rem; text-transform: uppercase; color: var(--muted); }
   .quick .qval { display: block; font-size: 1.7rem; font-weight: 600; font-variant-numeric: tabular-nums; }
   .quick .qsub { display: block; color: var(--soft); font-size: .9rem; }
+  .quick .qgauge { display: block; height: 5px; margin: .3rem 0 .25rem; border-radius: 3px; overflow: hidden;
+    background: color-mix(in srgb, var(--line) 70%, transparent); }
+  .quick .qgauge i { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+  .summary h2.ins-h { margin-top: 1.6rem; }
+  .ins-list { border: 1px solid var(--line); border-radius: 12px; padding: .2rem 1rem; }
+  .ins-row { display: flex; gap: .7rem; align-items: flex-start; padding: .55rem .2rem;
+    border-bottom: 1px solid var(--line); line-height: 1.4; }
+  .ins-row:last-child { border-bottom: 0; }
+  .ins-row .ic { flex: none; width: 1.7rem; height: 1.7rem; border-radius: 50%; display: inline-flex;
+    align-items: center; justify-content: center; font-size: .85rem; font-weight: 700; color: #fff; background: var(--accent); }
+  .ins-row.good .ic { background: var(--ok); } .ins-row.warn .ic { background: var(--warn); }
+  .ins-row.bad .ic { background: var(--bad); }
   /* Facteurs observes derriere un niveau du diagnostic (coche = critere rempli). */
   .factors { margin: .8rem 0 0; font-size: .9rem; }
   .factors ul { list-style: none; margin: .25rem 0 0; padding: 0; }
@@ -1980,6 +1992,103 @@ function fitDefinitionLists() {
   });
 }
 
+// Derniers resultats et etat des collecteurs : la fraicheur des mesures vient de /modules,
+// qui arrive independamment des analyses ; chacun des deux rappelle renderSummary().
+let LAST = null;
+let STATUS = null;
+
+// ---- « À retenir » : constats en phrases simples, points d'attention en premier ----
+function buildInsights(r, diag, st) {
+  const L = [];
+  const add = (lvl, icon, html) => L.push({ lvl, icon, html });
+  const now = Date.now() / 1000;
+  const f1 = (v) => Number(v).toFixed(1).replace('.', ',');
+  const age = (s) => s < 90 ? 'moins de 2 min' : s < 5400 ? Math.round(s / 60) + ' min'
+    : s < 172800 ? Math.round(s / 3600) + ' h' : Math.round(s / 86400) + ' j';
+  const day = (ts) => new Date(ts * 1000).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
+
+  // 1. Fraicheur : sans mesure recente, tout le reste de la page est perime.
+  if (st) [['collector_out', 'extérieure'], ['collector', 'intérieure']].forEach(([k, label]) => {
+    const c = st[k];
+    if (!c || !c.last_ts) return;
+    const a = now - c.last_ts;
+    if (a > 3600) add('bad', '!', `<b>Aucune mesure ${label} depuis ${age(a)}</b> : le capteur ne répond peut-être plus (dernière mesure le ${fmtDate(c.last_ts)}).`);
+    else if (a > 1800) add('warn', '!', `Dernière mesure ${label} il y a ${age(a)} : la remontée est en retard.`);
+    if (c.ok === false) add('warn', '!', `La dernière collecte ${label} a échoué : ${esc(c.error || 'raison inconnue')}.`);
+  });
+
+  // 2. Alertes locales (chaleur, air sec, brouillard, gel, pression) et diagnostic.
+  const risks = [r.heat_risk, r.dry_air, r.fog_risk, r.frost_risk]
+    .filter((x) => x && x.ok !== false && ['modéré', 'élevé', 'très élevé', 'sec', 'très sec'].includes(x.risk));
+  risks.forEach((x) => add(['élevé', 'très élevé', 'très sec'].includes(x.risk) ? 'bad' : 'warn', '!',
+    `<b>${esc(x.title || 'Condition à surveiller')}</b> : ${esc(x.risk)}.`));
+  const pt = r.pressure_trend;
+  if (pt && pt.storm_warning) add('bad', '!', '<b>Chute rapide de la pression</b> : dégradation possible dans les heures qui viennent.');
+  let diagAlerts = 0;
+  if (diag && diag.valid) [['precipitation', 'Précipitations'], ['fog', 'Brouillard'], ['frost', 'Gel']].forEach(([k, t]) => {
+    if (diag[k] && diag[k] !== 'none' && DIAG_LEVEL[diag[k]]) {
+      diagAlerts++;
+      add(diag[k] === 'high' ? 'bad' : 'warn', '!', `<b>${t}</b> : ${DIAG_LEVEL[diag[k]][1].toLowerCase()}.`);
+    }
+  });
+  if (!risks.length && !(pt && pt.storm_warning) && !diagAlerts) add('good', '✓', '<b>Aucune alerte locale</b> détectée.');
+
+  // 3. Ecart a la normale du jour.
+  const nm = r.normals;
+  if (nm && nm.ok !== false && nm.anomaly !== undefined && nm.anomaly !== null) {
+    const a = nm.anomaly, abs = Math.abs(a);
+    const txt = abs < 1 ? 'proche de la normale' : `${f1(abs)} °C ${a > 0 ? 'au-dessus' : 'en dessous'} de la normale`;
+    add(abs >= 5 ? 'warn' : 'info', abs < 1 ? '=' : a > 0 ? '▲' : '▼',
+      `Aujourd’hui : <b>${txt}</b> (${f1(nm.today_temp)} °C pour une normale de ${f1(nm.normal_temp)} °C).` +
+      (nm.years < 3 ? ' <span class="muted">Normale calculée sur peu d’années d’historique.</span>' : ''));
+  }
+
+  // 4. Confort interieur, avec l'ecart dedans / dehors.
+  const ic = r.indoor_comfort;
+  if (ic && ic.ok !== false && ic.temperature !== undefined) {
+    const notOk = ic.comfort && ic.comfort !== 'confortable';
+    const mold = ic.mold_risk && ic.mold_risk !== 'faible';
+    const out = r.current && r.current.temperature !== undefined ? r.current.temperature : null;
+    const diff = out === null ? null : ic.temperature - out;
+    add(notOk || mold ? 'warn' : 'good', notOk || mold ? '!' : '✓',
+      `Intérieur : <b>${f1(ic.temperature)} °C</b>` + (ic.humidity !== undefined ? ` et ${Math.round(ic.humidity)} % d’humidité` : '') +
+      (ic.comfort ? ` : ${esc(ic.comfort)}` : '') + (mold ? `, risque de moisissure ${esc(ic.mold_risk)}` : '') + '.' +
+      (diff !== null && Math.abs(diff) >= 1 ? ` Il fait ${f1(Math.abs(diff))} °C ${diff > 0 ? 'de plus' : 'de moins'} dedans que dehors.` : ''));
+  }
+
+  // 5. Fiabilite des previsions des derniers jours.
+  const fv = r.forecast_vs_observed, h = fv && fv.ok !== false && fv.headline;
+  if (h && h.sufficient && h.mae !== undefined)
+    add(h.index < 40 ? 'warn' : 'info', '≈',
+      `Les prévisions des ${h.window_days} derniers jours se sont écartées de <b>${f1(h.mae)} °C</b> en moyenne (${esc(String(h.quality || '').toLowerCase())}).`);
+
+  // 6. Records battus recemment (depuis le debut des mesures disponibles).
+  const rc = r.records;
+  if (rc && rc.ok !== false) {
+    const span = rc.from_ts && rc.to_ts ? Math.round((rc.to_ts - rc.from_ts) / 86400) : 0;
+    [['temperature', 'max', 'chaleur', '°C'], ['temperature', 'min', 'froid', '°C'],
+     ['pressure', 'max', 'pression haute', 'hPa'], ['pressure', 'min', 'pression basse', 'hPa']].forEach(([m, k, label, unit]) => {
+      const o = rc[m];
+      if (!o || o[k] === undefined || !o[k + '_ts'] || now - o[k + '_ts'] > 3 * 86400) return;
+      add('info', '★', `Record de ${label} depuis le début des mesures${span ? ` (${span} jours)` : ''} : <b>${f1(o[k])} ${unit}</b> le ${day(o[k + '_ts'])}`);
+    });
+  }
+
+  // 7. Qualite des donnees : des jours incomplets faussent les statistiques.
+  const dq = r.data_quality;
+  if (dq && dq.ok !== false && dq.partial_days > 0) {
+    const last = (dq.incomplete || []).slice().sort((a, b) => String(b.date).localeCompare(String(a.date)))[0];
+    const lastTs = last ? Date.parse(last.date + 'T12:00:00') / 1000 : 0;
+    add(last && now - lastTs < 3 * 86400 ? 'warn' : 'info', '·',
+      `${dq.partial_days} journée(s) incomplète(s) sur ${dq.days_seen}` +
+      (last ? ` (la plus récente : ${day(lastTs)}, ${Math.round(last.completeness)} % des mesures attendues)` : '') +
+      '. Les statistiques de ces jours sont moins fiables.');
+  }
+
+  const ord = { bad: 0, warn: 1, good: 2, info: 3 };
+  return L.sort((a, b) => ord[a.lvl] - ord[b.lvl]);
+}
+
 function renderSummary(results, diag) {
   const summary = document.getElementById('summary');
   const current = results.current;
@@ -2002,31 +2111,31 @@ function renderSummary(results, diag) {
   // Trois cartes : ce qu'il fait maintenant, avant le pourquoi (tout le reste de la page).
   const fogLvl = diag && diag.valid && diag.fog && diag.fog !== 'none'
     ? 'Brouillard : ' + DIAG_LEVEL[diag.fog][1].toLowerCase() : 'Pas de signe de brouillard';
-  const card = (label, value, sub) =>
+  const gauge = (pct) => pct === undefined ? ''
+    : `<span class="qgauge"><i style="width:${Math.max(2, Math.min(100, pct))}%"></i></span>`;
+  const card = (label, value, sub, pct) =>
     `<div class="qcard"><span class="qlabel">${label}</span><span class="qval">${value}</span>` +
-    `<span class="qsub">${sub}</span></div>`;
+    gauge(pct) + `<span class="qsub">${sub}</span></div>`;
   const quick = '<div class="quick">' +
-    card('Température', num(temp, '°C'), esc((trend && trend.ok !== false && trend.tendency) || '')) +
-    (current.humidity !== undefined ? card('Humidité', num(current.humidity, '%'), esc(fogLvl)) : '') +
+    card('Température', num(temp, '°C'), esc((trend && trend.ok !== false && trend.tendency) || ''), (temp + 10) * 2) +
+    (current.humidity !== undefined ? card('Humidité', num(current.humidity, '%'), esc(fogLvl), current.humidity) : '') +
     (current.pressure !== undefined
       ? card('Pression', num(current.pressure, 'hPa'),
-             esc((pressure && pressure.ok !== false && pressure.tendency) || '')) : '') +
+             esc((pressure && pressure.ok !== false && pressure.tendency) || ''),
+             (current.pressure - 970) * 100 / 80) : '') +
     '</div>';
-
-  const alerts = [];
-  [results.heat_risk, results.dry_air, results.fog_risk, results.frost_risk]
-    .filter((r) => r && r.ok !== false && ['modéré', 'élevé', 'très élevé', 'sec', 'très sec'].includes(r.risk))
-    .forEach((r) => alerts.push(r.title || 'condition à surveiller'));
-  if (pressure && pressure.storm_warning) alerts.push('chute de pression rapide');
-  lines.push(alerts.length ? `À surveiller : ${esc(alerts.join(', '))}`
-                           : 'Aucune alerte locale détectée');
 
   const forecast = results.zambretti;
   if (forecast && forecast.ok !== false && forecast.forecast)
     lines.push(esc(forecast.forecast));
 
+  const insights = buildInsights(results, diag, STATUS);
+  const insHtml = insights.length
+    ? '<h2 class="ins-h">À retenir</h2><div class="ins-list">' + insights.map((x) =>
+        `<div class="ins-row ${x.lvl}"><span class="ic">${x.icon}</span><div>${x.html}</div></div>`).join('') + '</div>'
+    : '';
   summary.innerHTML = `<h2>En un coup d’œil</h2><p class="summary-main">${headline}</p>` + quick +
-    `<p class="summary-lines">${lines.map((line) => `<span>${line}</span>`).join('')}</p>`;
+    (lines.length ? `<p class="summary-lines">${lines.map((line) => `<span>${line}</span>`).join('')}</p>` : '') + insHtml;
   summary.hidden = false;
 }
 
@@ -2602,6 +2711,7 @@ async function loadAnalyses() {
   container.innerHTML = main + (advanced
     ? `<details class="advanced-section"><summary>Analyses approfondies et diagnostic</summary>${advanced}</details>`
     : '') + extra;
+  LAST = { byId, diag };
   renderSummary(byId, diag);
   requestAnimationFrame(fitDefinitionLists);
   document.getElementById('refreshed').textContent =
@@ -2621,6 +2731,8 @@ async function loadStatus() {
     document.getElementById('hostline').textContent = status.host || '';
 
     const mods = modules.modules || [];
+    STATUS = mods.map((m) => m.status).find((x) => x && x.collector) || null;
+    if (LAST) renderSummary(LAST.byId, LAST.diag);
     const col = mods.map((m) => m.status && m.status.collector).find((c) => c);
     const warn = document.getElementById('collecte-warn');
 

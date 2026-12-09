@@ -44,6 +44,15 @@ tr.row{cursor:pointer}tr.row:hover{background:color-mix(in srgb,var(--accent) 8%
 .brow .bl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.brow .bt{height:.6rem;background:color-mix(in srgb,var(--line) 60%,transparent);border-radius:4px;overflow:hidden}
 .brow .bt i{display:block;height:100%;background:var(--accent);border-radius:4px}.brow .bv{text-align:right;font-variant-numeric:tabular-nums}
 .cells{display:grid;grid-template-columns:repeat(7,1fr);gap:.4rem;align-items:end;height:8rem}.cells div{display:flex;flex-direction:column;justify-content:flex-end;align-items:center;font-size:.72rem;color:var(--muted);height:100%}.cells i{display:block;width:70%;background:var(--accent);border-radius:4px 4px 0 0;min-height:2px}
+.tile.big{padding:1rem}.tile.big .n{font-size:2.3rem;line-height:1.15}.tile .hlp{cursor:help;color:var(--muted);margin-left:.25rem;font-size:.8rem}
+.grid.main{grid-template-columns:repeat(auto-fit,minmax(13rem,1fr));margin-bottom:.8rem}
+.ins{padding:.4rem 1rem}.ins-row{display:flex;gap:.7rem;align-items:flex-start;padding:.55rem .2rem;border-bottom:1px solid var(--line);line-height:1.4}.ins-row:last-child{border-bottom:0}
+.ins-row .ic{flex:none;width:1.7rem;height:1.7rem;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:.85rem;font-weight:700;color:#fff;background:#4a90d9}
+.ins-row.good .ic{background:#2e9b57}.ins-row.bad .ic{background:#d6453d}.ins-row.warn .ic{background:#e0a030}
+.mini{display:block;height:4px;min-width:3.5rem;background:color-mix(in srgb,var(--line) 70%,transparent);border-radius:3px;margin-top:3px}.mini i{display:block;height:100%;background:var(--accent);border-radius:3px}
+.pie{display:flex;flex-wrap:wrap;align-items:center;gap:1.5rem}.pie svg{width:13rem;height:13rem;flex:none;overflow:visible}
+.pie path,.pie circle{transition:transform .15s}.pie path:hover,.pie circle:hover{opacity:.85}
+.pleg{display:grid;gap:.45rem;font-size:.9rem}.pleg div{display:flex;align-items:center;gap:.5rem}.pleg b{font-variant-numeric:tabular-nums}.pleg .muted{font-size:.82rem}
 .spark{width:90px;height:22px;display:block}.spark polyline{fill:none;stroke:var(--accent);stroke-width:1.5}
 .kebab{position:relative;width:2rem;text-align:center}.kebab>button{padding:.1rem .45rem;line-height:1;font-size:1.1rem;background:none;border-color:transparent}.kebab>button:hover{border-color:var(--line)}
 .menu{position:absolute;right:0;top:100%;z-index:20;min-width:17rem;background:var(--card);border:1px solid var(--line);border-radius:8px;box-shadow:0 4px 14px #0003;padding:.25rem;text-align:left}
@@ -51,7 +60,7 @@ tr.row{cursor:pointer}tr.row:hover{background:color-mix(in srgb,var(--accent) 8%
 </style></head><body><div class="wrap">
 <!--nav-back-->
 <h1>Analyses GitHub <span id="vb" class="vb"></span><!--theme-toggle--></h1>
-<p class="muted">Trafic des dépôts publié par SiteWatch. Les visiteurs uniques d'un jour ne s'additionnent pas ; les pages et origines sont un classement glissant de 14 jours. Une corrélation avec une publication n'est jamais une causalité. <a href="/github/settings">Configurer les alertes</a></p>
+<p class="muted">Le trafic de tous les dépôts, publié par SiteWatch, comparé à la période précédente. Survoler les ⓘ pour le sens de chaque chiffre. Les pages et origines sont un classement sur 14 jours glissants. <a href="/github/settings">Configurer les alertes</a></p>
 <div class="bar">
   <label>Dépôt<select id="repo"></select></label>
   <div><div class="muted" style="font-size:.8rem;margin-bottom:.2rem">Période</div><span id="presets"></span></div>
@@ -72,6 +81,7 @@ const diffDays=(a,b)=>Math.round((new Date(b+"T00:00:00")-new Date(a+"T00:00:00"
 const SER=[["views","Vues","#2e86de"],["clones","Clones","#8e6bbf"]];
 const PRESETS=[[7,"7 j"],[14,"14 j"],[30,"30 j"],[90,"90 j"],[0,"Tout"]];
 const PLAT={windows:"Windows",linux:"Linux",firmware:"Firmware",other:"Autres"};
+const PCOL={windows:"#2e86de",linux:"#2e9b57",firmware:"#8e6bbf",other:"#8a8f98"};
 const DELIV={sent:"envoyée",failed:"envoi échoué",pending:"en attente d'envoi",skipped:"enregistrée sans envoi",muted:"en sourdine"};
 let visible=new Set(["views","clones"]),repos=[];
 function qs(){return new URLSearchParams(location.search)}
@@ -96,7 +106,68 @@ function delta(cur,prev,neutral){
   const cls=(!up&&!down)||neutral?"flat":(up?"good":"bad");
   return`<span class="${cls}">${up?"▲":down?"▼":"•"} ${d>0?"+":""}${fmt(d)} %</span> <span class="muted">vs période précédente</span>`;
 }
-function tile(k,n,sub){return`<div class="tile"><div class="k">${k}</div><div class="n">${n}</div><div class="s muted">${sub||"&nbsp;"}</div></div>`}
+function tile(k,n,sub,help,big){return`<div class="tile${big?" big":""}"><div class="k">${k}${help?`<span class="hlp" title="${esc(help)}">ⓘ</span>`:""}</div><div class="n">${n}</div><div class="s muted">${sub||"&nbsp;"}</div></div>`}
+const HELP={views:"Pages vues sur GitHub. Un même visiteur peut compter plusieurs fois.",
+  clones:"Copies du dépôt (git clone). Souvent faites par des robots ou des outils automatiques : ce n'est pas un nombre de personnes.",
+  dl:"Fichiers de releases téléchargés, d'après l'écart entre deux relevés.",
+  stars:"Personnes qui ont mis le dépôt en favori."};
+// ---- « À retenir » : constats en phrases simples, calcules sur la periode affichee ----
+// Chaque constat a un niveau (bad / warn / good / info) ; les points d'attention passent en premier.
+const ins=(lvl,icon,html)=>({lvl,icon,html});
+const shortName=n=>String(n||"").split("/").pop();
+function insightsHtml(list){
+  list=list.filter(Boolean);if(!list.length)return"";
+  const ord={bad:0,warn:1,good:2,info:3};list.sort((a,b)=>ord[a.lvl]-ord[b.lvl]);
+  return`<h2>À retenir</h2><div class="card ins">`+list.map(x=>`<div class="ins-row ${x.lvl}"><span class="ic">${x.icon}</span><div>${x.html}</div></div>`).join("")+`</div>`;
+}
+function trendIns(what,cur,prev){
+  if(!prev||!(prev>0))return null;
+  const d=(cur-prev)*100/prev;
+  if(d>=10)return ins("good","▲",`${what} <b>progressent de ${fmt(d)} %</b> (${fmt(cur)} contre ${fmt(prev)} sur la période précédente).`);
+  if(d<=-10)return ins("bad","▼",`${what} <b>reculent de ${fmt(-d)} %</b> (${fmt(cur)} contre ${fmt(prev)} sur la période précédente).`);
+  return ins("info","=",`${what} sont <b>stables</b> : ${fmt(cur)}, soit ${d>=0?"+":""}${fmt(d)} % sur la période précédente.`);
+}
+function peakIns(ov){
+  const mx=ov.busiest_views||0,avg=ov.avg_views_per_day||0;
+  if(mx<30||!(avg>0)||mx<3*avg)return null;
+  return ins("info","!",`Pic de trafic le <b>${esc(ov.busiest_day)}</b> : ${fmt(mx)} vues, soit ${fmt(mx/avg)} fois la moyenne. Une publication le même jour n'en est pas forcément la cause.`);
+}
+function referrerIns(ov){
+  const l=ov.top_referrers||[],tot=l.reduce((a,x)=>a+x.count,0);
+  if(!l.length||!(tot>0))return null;
+  return ins("info","→",`Les visiteurs viennent surtout de <b>${esc(l[0].name)}</b> (${fmt(l[0].count*100/tot)} % des visites dont l'origine est connue, sur 14 jours).`);
+}
+function globalInsights(ov,prev,alerts,plat){
+  const rs=ov.repos||[],tv=ov.views_total||0,now=Date.now()/1000,L=[];
+  L.push(trendIns("Les vues",tv,prev&&prev.views_total));
+  const topV=rs.slice().sort((a,b)=>(b.views||0)-(a.views||0))[0];
+  if(topV&&topV.views>0&&tv>0)L.push(ins("info","★",`<b>${esc(shortName(topV.full_name))}</b> concentre ${fmt(topV.views*100/tv)} % des vues (${fmt(topV.views)}).`));
+  const dl=plat.reduce((a,x)=>a+x.count,0);
+  if(dl>0){const t=plat.slice().sort((a,b)=>b.count-a.count)[0];L.push(ins("info","↓",`<b>${esc(t.name)}</b> représente ${fmt(t.count*100/dl)} % des téléchargements (${fmt(dl)} au total).`))}
+  const late=rs.filter(r=>r.last_imported_at&&(now-r.last_imported_at)/86400>=3);
+  if(late.length)L.push(ins("warn","!",`<b>${late.length} dépôt(s) sans nouvelle donnée depuis 3 jours ou plus</b> : ${esc(late.slice(0,4).map(r=>shortName(r.full_name)).join(", "))}${late.length>4?"…":""}. Les chiffres de ces dépôts peuvent être en retard.`));
+  const idle=rs.filter(r=>!(r.views>0)&&!(r.clones>0));
+  if(idle.length)L.push(ins("info","·",`${idle.length} dépôt(s) sans aucune vue ni clone sur la période : ${esc(idle.slice(0,4).map(r=>shortName(r.full_name)).join(", "))}${idle.length>4?"…":""}.`));
+  L.push(peakIns(ov));L.push(referrerIns(ov));
+  const bad=(alerts||[]).filter(a=>a.level==="error"||a.level==="warning").length;
+  if(bad)L.push(ins("warn","!",`<b>${bad} alerte(s) récente(s)</b> à examiner (détail plus bas).`));
+  return insightsHtml(L);
+}
+function repoInsights(ov,prev,d,alerts){
+  const now=Date.now()/1000,L=[];
+  L.push(trendIns("Les vues",ov.views_total||0,prev&&prev.views_total));
+  const lag=d.last_imported_at?Math.floor((now-d.last_imported_at)/86400):null;
+  if(lag!==null&&lag>=3)L.push(ins(lag>=7?"bad":"warn","!",`<b>Aucune nouvelle donnée depuis ${lag} jours</b> : les chiffres de ce dépôt peuvent être en retard.`));
+  if(d.last_release)L.push(ins("info","★",`Dernière release suivie : <b>${esc(d.last_release)}</b>.`));
+  const a=(d.assets||[]).slice().sort((x,y)=>(y.downloads_delta||0)-(x.downloads_delta||0))[0];
+  if(a&&a.downloads_delta>0)L.push(ins("info","↓",`Fichier le plus téléchargé : <b>${esc(a.name)}</b> (${fmt(a.downloads_delta)}).`));
+  L.push(peakIns(ov));L.push(referrerIns(ov));
+  const p=(ov.top_paths||[])[0];
+  if(p)L.push(ins("info","→",`Page la plus consultée : <b>${esc(p.name)}</b> (${fmt(p.count)} vues sur 14 jours).`));
+  const bad=(alerts||[]).filter(x=>x.level==="error"||x.level==="warning").length;
+  if(bad)L.push(ins("warn","!",`<b>${bad} alerte(s) récente(s)</b> sur ce dépôt (détail plus bas).`));
+  return insightsHtml(L);
+}
 function dense(daily){
   if(!daily.length)return[];const out=[];
   for(let d=daily[0].day,n=0;d<=daily[daily.length-1].day&&n<1500;d=addDays(d,1),n++)out.push(d);
@@ -110,6 +181,25 @@ function barRows(list,unit){
   if(!list||!list.length)return'<p class="muted">Aucune donnée.</p>';
   const max=Math.max(1,...list.map(x=>x.count));
   return list.map(x=>`<div class="brow"><span class="bl" title="${esc(x.name)}">${esc(x.name)}</span><span class="bt"><i style="width:${x.count*100/max}%"></i></span><span class="bv">${fmt(x.count)}${unit||""}</span></div>`).join("");
+}
+// Camembert : la part la plus importante est « sortie » du disque le long de sa bissectrice.
+// Une seule part => disque plein (un arc de 360 degres n'est pas dessinable en SVG).
+function pie(list){
+  list=(list||[]).filter(x=>x.count>0).sort((a,b)=>b.count-a.count);
+  const tot=list.reduce((a,x)=>a+x.count,0);
+  if(!(tot>0))return'<p class="muted">Aucune donnée.</p>';
+  const R=80,C=100,OFF=10,big=list.reduce((m,x,i)=>x.count>list[m].count?i:m,0);
+  let a0=-Math.PI/2,shapes="";
+  list.forEach((x,i)=>{
+    const col=x.color||"#8a8f98",pct=fmt(x.count*100/tot)+" %",tip=esc(x.name)+" : "+fmt(x.count)+" ("+pct+")";
+    if(list.length===1){shapes=`<circle cx="${C}" cy="${C}" r="${R}" fill="${col}"><title>${tip}</title></circle>`;return}
+    const a=x.count/tot*2*Math.PI,a1=a0+a,mid=(a0+a1)/2,dx=i===big?OFF*Math.cos(mid):0,dy=i===big?OFF*Math.sin(mid):0;
+    const p=t=>(C+dx+R*Math.cos(t)).toFixed(2)+","+(C+dy+R*Math.sin(t)).toFixed(2);
+    shapes+=`<path d="M${(C+dx).toFixed(2)},${(C+dy).toFixed(2)} L${p(a0)} A${R},${R} 0 ${a>Math.PI?1:0} 1 ${p(a1)} Z" fill="${col}" stroke="var(--card)" stroke-width="2"><title>${tip}</title></path>`;
+    a0=a1;
+  });
+  const leg=list.map(x=>`<div><span class="sw" style="background:${x.color||"#8a8f98"}"></span><span>${esc(x.name)}</span><b>${fmt(x.count)}</b><span class="muted">${fmt(x.count*100/tot)} %</span></div>`).join("");
+  return`<div class="pie"><svg viewBox="0 0 200 200" role="img" aria-label="Répartition par plateforme">${shapes}</svg><div class="pleg">${leg}</div></div>`;
 }
 function weekProfile(dates,vals){
   const sum=Array(7).fill(0),cnt=Array(7).fill(0);
@@ -175,12 +265,14 @@ function bindChartToggles(rerender){
 // ---- Vue globale -------------------------------------------------------------
 function globalView(ov,prev,alerts,per){
   const dates=dense(ov.daily),s=series(dates,ov.daily),rs=ov.repos||[];
+  const plat=(ov.platforms||[]).filter(p=>p.downloads>0).map(p=>({name:PLAT[p.platform]||p.platform,count:p.downloads,color:PCOL[p.platform]}));
   const stars=rs.reduce((a,r)=>a+(r.stars||0),0),active=rs.filter(r=>r.views>0||r.clones>0).length;
-  let h=`<h2>Indicateurs · ${esc(per.shown[0]||"début")} → ${esc(per.shown[1]||"aujourd'hui")}</h2><div class="grid">`+
-    tile("Vues",fmt(ov.views_total),delta(ov.views_total,prev&&prev.views_total))+
-    tile("Clones",fmt(ov.clones_total),delta(ov.clones_total,prev&&prev.clones_total,true))+
-    tile("Téléchargements",fmt(ov.downloads_delta),"depuis le suivi (écarts entre relevés)")+
-    tile("Étoiles",fmt(stars),rs.length+" dépôt(s)")+
+  let h=globalInsights(ov,prev,alerts,plat);
+  h+=`<h2>Indicateurs · ${esc(per.shown[0]||"début")} → ${esc(per.shown[1]||"aujourd'hui")}</h2><div class="grid main">`+
+    tile("Vues",fmt(ov.views_total),delta(ov.views_total,prev&&prev.views_total),HELP.views,true)+
+    tile("Clones",fmt(ov.clones_total),delta(ov.clones_total,prev&&prev.clones_total,true),HELP.clones,true)+
+    tile("Téléchargements",fmt(ov.downloads_delta),"depuis le suivi (écarts entre relevés)",HELP.dl,true)+
+    tile("Étoiles",fmt(stars),rs.length+" dépôt(s)",HELP.stars,true)+`</div><div class="grid">`+
     tile("Forks",fmt(rs.reduce((a,r)=>a+(r.forks||0),0)),"tous dépôts confondus")+
     tile("Dépôts actifs",active+" / "+rs.length,"au moins une vue ou un clone")+
     tile("Moyenne de vues / jour",fmt(ov.avg_views_per_day),ov.days_known+" jour(s) connus")+
@@ -188,16 +280,15 @@ function globalView(ov,prev,alerts,per){
   h+=`<h2>Alertes récentes</h2>`+alertsHtml(alerts);
   h+=`<h2>Évolution quotidienne</h2><div id="chartbox">${chartCard(dates,s)}</div>`;
   h+=`<h2>Dépôts</h2><div class="card"><table id="t-repos"><thead><tr><th class="s">Dépôt</th><th class="s num">Vues</th><th>Tendance</th><th class="s num">Clones</th><th class="s num">Téléchargements</th><th class="s num">Étoiles</th><th class="s">Release</th><th class="s">Publication</th><th></th></tr></thead><tbody>`;
-  const now=Date.now()/1000;
+  const now=Date.now()/1000,maxV=Math.max(1,...rs.map(r=>r.views||0));
   for(const r of rs){
     const lag=r.last_imported_at?Math.floor((now-r.last_imported_at)/86400):null;
     const pub=lag===null?'<span class="muted">-</span>':lag>=3?`<span class="pill ${lag>=7?"err":"warn"}">${lag} j de retard</span>`:`<span class="muted">${lag<1?"aujourd'hui":"il y a "+lag+" j"}</span>`;
-    h+=`<tr class="row" data-repo="${esc(r.full_name)}"><td><b>${esc(r.full_name)}</b></td><td class="num" data-sort="${r.views||0}">${fmt(r.views)}</td><td>${spark((ov.repo_daily||{})[r.full_name],dates)}</td><td class="num" data-sort="${r.clones||0}">${fmt(r.clones)}</td><td class="num" data-sort="${r.downloads||0}">${fmt(r.downloads)}</td><td class="num" data-sort="${r.stars||0}">${fmt(r.stars)}</td><td>${esc(r.last_release||"-")}</td><td data-sort="${lag===null?9999:lag}">${pub}</td><td class="kebab"><button class="small" data-menu title="Actions" aria-label="Actions pour ${esc(r.full_name)}">⋮</button></td></tr>`;
+    h+=`<tr class="row" data-repo="${esc(r.full_name)}"><td><b>${esc(r.full_name)}</b></td><td class="num" data-sort="${r.views||0}">${fmt(r.views)}<span class="mini" title="Part du dépôt le plus vu"><i style="width:${(r.views||0)*100/maxV}%"></i></span></td><td>${spark((ov.repo_daily||{})[r.full_name],dates)}</td><td class="num" data-sort="${r.clones||0}">${fmt(r.clones)}</td><td class="num" data-sort="${r.downloads||0}">${fmt(r.downloads)}</td><td class="num" data-sort="${r.stars||0}">${fmt(r.stars)}</td><td>${esc(r.last_release||"-")}</td><td data-sort="${lag===null?9999:lag}">${pub}</td><td class="kebab"><button class="small" data-menu title="Actions" aria-label="Actions pour ${esc(r.full_name)}">⋮</button></td></tr>`;
   }
   h+=`</tbody></table></div><p class="muted">Cliquer sur un dépôt pour ouvrir son analyse détaillée.</p>`;
-  const plat=(ov.platforms||[]).filter(p=>p.downloads>0).map(p=>({name:PLAT[p.platform]||p.platform,count:p.downloads}));
   h+=`<div class="two"><div><h2>Profil de la semaine (vues par jour)</h2><div class="card">${weekProfile(dates,s.views)}</div></div>
-    <div><h2>Téléchargements par plateforme</h2><div class="card">${barRows(plat)}</div></div></div>
+    <div><h2>Téléchargements par plateforme</h2><div class="card">${pie(plat)}</div></div></div>
     <div class="two"><div><h2>Pages populaires · 14 jours</h2><div class="card">${barRows(ov.top_paths)}</div></div>
     <div><h2>Origine du trafic · 14 jours</h2><div class="card">${barRows(ov.top_referrers)}</div></div></div>`;
   return{html:h,after(){
@@ -228,11 +319,12 @@ function repoView(repo,ov,prev,d,alerts,per){
   const dates=dense(ov.daily),s=series(dates,ov.daily),w=d.window||{};
   const sumU=k=>ov.daily.reduce((a,x)=>a+(x[k]||0),0);
   let h=`<p><a href="#" id="back">← Tous les dépôts</a> · <a href="https://github.com/${esc(repo)}" target="_blank" rel="noopener">Ouvrir sur GitHub</a></p><h2 style="margin-top:.6rem">${esc(d.full_name||repo)}</h2>`;
-  h+=`<div class="grid">`+
-    tile("Vues",fmt(ov.views_total),delta(ov.views_total,prev&&prev.views_total))+
-    tile("Clones",fmt(ov.clones_total),delta(ov.clones_total,prev&&prev.clones_total,true))+
-    tile("Téléchargements",fmt(ov.downloads_delta),"écarts entre relevés")+
-    tile("Étoiles",fmt(d.stars),fmt(d.forks)+" fork(s)")+
+  h+=repoInsights(ov,prev,d,alerts);
+  h+=`<div class="grid main">`+
+    tile("Vues",fmt(ov.views_total),delta(ov.views_total,prev&&prev.views_total),HELP.views,true)+
+    tile("Clones",fmt(ov.clones_total),delta(ov.clones_total,prev&&prev.clones_total,true),HELP.clones,true)+
+    tile("Téléchargements",fmt(ov.downloads_delta),"écarts entre relevés",HELP.dl,true)+
+    tile("Étoiles",fmt(d.stars),fmt(d.forks)+" fork(s)",HELP.stars,true)+`</div><div class="grid">`+
     tile("Dernière release",esc(d.last_release||"-"),"")+
     tile("Moyenne de vues / jour",fmt(ov.avg_views_per_day),ov.days_known+" jour(s) connus")+
     tile("Jour le plus actif",esc(ov.busiest_day||"-"),fmt(ov.busiest_views||0)+" vues")+

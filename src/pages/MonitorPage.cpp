@@ -39,6 +39,13 @@ select{background:var(--field);border:1px solid var(--line);color:var(--ink);bor
 .tile .k{font-size:.72rem;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
 .tile .number{font-size:1.55rem;font-weight:700;font-variant-numeric:tabular-nums;margin-top:.15rem}
 .tile .sub{font-size:.76rem;color:var(--muted);margin-top:.15rem}
+.tile.t-good .gauge i{background:var(--ok)}.tile.t-warn .gauge i{background:var(--warn)}.tile.t-bad .gauge i{background:var(--bad)}
+.tile.t-warn .number{color:var(--b-warn)}.tile.t-bad .number{color:var(--b-bad)}
+.gauge{height:5px;background:var(--track);border-radius:3px;margin-top:.35rem;overflow:hidden}.gauge i{display:block;height:100%;background:var(--accent);border-radius:3px}
+.hlp{cursor:help;margin-left:.25rem;font-size:.8rem;text-transform:none;letter-spacing:0}
+.ins{padding:.3rem 1rem}.ins-row{display:flex;gap:.7rem;align-items:flex-start;padding:.55rem .2rem;border-bottom:1px solid var(--line);line-height:1.4}.ins-row:last-child{border-bottom:0}
+.ins-row .ic{flex:none;width:1.7rem;height:1.7rem;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:.85rem;font-weight:700;color:#fff;background:var(--accent)}
+.ins-row.good .ic{background:var(--ok)}.ins-row.bad .ic{background:var(--bad)}.ins-row.warn .ic{background:var(--warn)}
 .chart{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:.9rem 1.1rem;margin:1rem 0}
 .chart h3{margin:0 0 .1rem;font-size:1rem}.chart .cur{float:right;font-variant-numeric:tabular-nums;color:var(--soft)}
 .chart svg{display:block;width:100%;height:auto;margin-top:.4rem}
@@ -88,7 +95,7 @@ morfMonitor dit &laquo;&nbsp;maintenant&nbsp;&raquo; ; ici on regarde comment la
 <script>
 "use strict";
 const LS_M="morfanalytics.monitor.machine", LS_P="morfanalytics.monitor.period";
-const PERIODS=[["1 h",3600],["6 h",21600],["24 h",86400],["7 j",604800],["30 j",2592000]];
+const PERIODS=[["1 h",3600],["6 h",21600],["24 h",86400],["7 j",604800],["30 j",2592000],["90 j",7776000]];
 let S={machine:localStorage.getItem(LS_M)||"", period:+(localStorage.getItem(LS_P)||86400)};
 
 const $=s=>document.querySelector(s);
@@ -133,7 +140,55 @@ function lineChart(ts, vals, opt){
     grid+labels+'<path d="'+d+'" fill="none" stroke="'+col+'" stroke-width="1.8"/>'+dot+xt0+xt1+'</svg>';
 }
 
-function tile(k,val,sub){return '<div class="tile"><div class="k">'+k+'</div><div class="number">'+val+'</div><div class="sub">'+(sub||"")+'</div></div>';}
+// Indicateur : valeur, sous-titre, aide au survol, jauge (pct) et niveau de couleur (good/warn/bad).
+function tile(k,val,sub,help,pct,lvl){
+  return '<div class="tile'+(lvl?' t-'+lvl:'')+'"><div class="k">'+k+(help?'<span class="hlp" title="'+help+'">ⓘ</span>':'')+'</div><div class="number">'+val+'</div>'+
+    (pct!=null&&isFinite(pct)?'<div class="gauge"><i style="width:'+Math.max(2,Math.min(100,pct))+'%"></i></div>':'')+
+    '<div class="sub">'+(sub||"")+'</div></div>';}
+const HELP={cpu:"Part du processeur utilisée au dernier relevé. 100 % = toute la puissance est utilisée.",
+  mem:"Mémoire vive utilisée. Une valeur durablement haute ralentit la machine.",
+  temp:"Température du processeur. Vers 80 °C, la machine ralentit pour se protéger.",
+  load:"Nombre moyen de tâches en attente du processeur sur la dernière minute. Au-dessus du nombre de coeurs, la machine est saturée.",
+  disk:"Occupation de la partition principale. Au-delà de 90 %, la place peut manquer.",
+  svc:"Services systemd actifs sur la machine.",up:"Temps écoulé depuis le dernier démarrage."};
+const lvlOf=(v,warn,bad)=>v==null?"":v>=bad?"bad":v>=warn?"warn":"good";
+
+// ---- « À retenir » : constats en phrases simples (données + supervision), points d'attention en premier ----
+const INS={d:[],h:[]};
+const ins=(lvl,icon,html)=>({lvl,icon,html});
+function showIns(){
+  const box=$("#insights");if(!box)return;
+  const L=INS.d.concat(INS.h).filter(Boolean);
+  if(!L.length){box.innerHTML="";return;}
+  if(!L.some(x=>x.lvl==="bad"||x.lvl==="warn"))L.unshift(ins("good","✓","<b>Aucun point d’attention</b> sur cette période."));
+  const ord={bad:0,warn:1,good:2,info:3};L.sort((a,b)=>ord[a.lvl]-ord[b.lvl]);
+  box.innerHTML='<h2>À retenir</h2><div class="chart ins">'+L.map(x=>'<div class="ins-row '+x.lvl+'"><span class="ic">'+x.icon+'</span><div>'+x.html+'</div></div>').join("")+'</div>';
+}
+const knownOf=a=>(a||[]).filter(v=>v!==null&&v!==undefined);
+const maxOf=a=>{const k=knownOf(a);return k.length?Math.max.apply(null,k):null;};
+const meanOf=a=>{const k=knownOf(a);return k.length?k.reduce((x,y)=>x+y,0)/k.length:null;};
+function dataInsights(ov,sr,svc,bd,online){
+  const L=[],per=(PERIODS.find(x=>x[1]===S.period)||["la période"])[0];
+  const age=ov.ts?Math.round(Date.now()/1000-ov.ts):null;
+  if(!online)L.push(ins("bad","!","<b>La machine est hors ligne</b>"+(age!=null?" : dernier relevé il y a "+fmtDur(age)+".":".")));
+  else if(age!=null&&age>180)L.push(ins("warn","!","Le dernier relevé date de "+fmtDur(age)+" : la remontée des mesures est peut-être interrompue."));
+  const tmax=maxOf(sr.temp_max),tm=tmax!=null?tmax:ov.temp_cpu;
+  if(tm!=null){const l=tm>=80?"bad":tm>=70?"warn":"good";
+    L.push(ins(l,l==="good"?"✓":"!","Température : maximum <b>"+fmtNum(tm,0)+" °C</b> sur "+per+(l==="good"?", dans la normale.":l==="bad"?" : proche de la limite, la machine ralentit pour se protéger.":" : élevée, à surveiller.")));}
+  const cavg=meanOf(sr.cpu),cmax=maxOf(sr.cpu_max);
+  if(cavg!=null)L.push(ins(cavg>=70?"warn":"info",cavg>=70?"!":"•","Le processeur travaille à <b>"+fmtNum(cavg,0)+" %</b> en moyenne sur "+per+(cmax!=null?" (pic à "+fmtNum(cmax,0)+" %).":".")));
+  if(ov.mem_percent!=null)L.push(ins(ov.mem_percent>=90?"bad":ov.mem_percent>=80?"warn":"info",ov.mem_percent>=80?"!":"•","Mémoire utilisée à <b>"+fmtNum(ov.mem_percent,0)+" %</b> ("+fmtBytes(ov.mem_used)+" sur "+fmtBytes(ov.mem_total)+")."));
+  if(ov.swap_percent!=null&&ov.swap_percent>=50)L.push(ins("warn","!","Le swap est utilisé à <b>"+fmtNum(ov.swap_percent,0)+" %</b> : la machine manque de mémoire vive."));
+  if(ov.disk_percent!=null&&ov.disk_percent>=80)L.push(ins(ov.disk_percent>=90?"bad":"warn","!","Stockage rempli à <b>"+fmtNum(ov.disk_percent,0)+" %</b> : prévoir de libérer de la place."));
+  if(ov.uptime_s!=null&&ov.uptime_s<3600)L.push(ins("warn","!","La machine a <b>redémarré il y a "+fmtDur(ov.uptime_s)+"</b>."));
+  const tc=svc.filter(x=>x.cpu_avg!=null&&x.cpu_avg>0).sort((a,b)=>b.cpu_avg-a.cpu_avg)[0];
+  if(tc)L.push(ins("info","★","<b>"+tc.service+"</b> est le service le plus gourmand en processeur (<b>"+tc.cpu_avg.toFixed(1)+" %</b> en moyenne)."));
+  const tmem=svc.filter(x=>x.mem_avg!=null).sort((a,b)=>b.mem_avg-a.mem_avg)[0];
+  if(tmem)L.push(ins("info","▣","<b>"+tmem.service+"</b> utilise le plus de mémoire (<b>"+fmtBytes(tmem.mem_avg)+"</b> en moyenne)."));
+  const bt=(bd&&bd.total)||{};
+  if(bt.count>0)L.push(ins(bt.failed>0?"warn":"info","⚙",fmtNum(bt.count)+" compilation(s) sur "+per+(bt.failed>0?", dont <b>"+fmtNum(bt.failed)+" échouée(s)</b>":"")+", pour "+fmtDur(bt.total_duration_s)+" de travail."));
+  INS.d=L;
+}
 
 function render(data){
   // Selecteur de machines
@@ -143,7 +198,7 @@ function render(data){
   const app=$("#app");
   if(!machs.length){app.innerHTML='<div class="chart"><p class="muted">Aucune machine encore historisée. '+
     'Vérifiez qu’un morfMonitor est configuré comme source du module <code>monitor</code>, et laissez passer un relevé.</p></div>';
-    $("#conn").textContent="";return;}
+    $("#conn").textContent="";INS.d=[];return;}
 
   const ov=data.overview||{}, sr=data.series||{};
   const online = (machs.find(m=>m.key===data.machine)||{}).online;
@@ -156,14 +211,15 @@ function render(data){
                    :"Retirer définitivement cette machine déconnectée et tout son historique";}
 
   // Vue d'ensemble
-  let html='<h2>Vue d’ensemble</h2><div class="grid">'+
-    tile("CPU", fmtNum(ov.cpu_percent,1)+" %", "charge processeur")+
-    tile("Mémoire", fmtNum(ov.mem_percent,1)+" %", fmtBytes(ov.mem_used)+" / "+fmtBytes(ov.mem_total))+
-    tile("Température", fmtNum(ov.temp_cpu,1)+" °C", "CPU")+
-    tile("Charge (1 min)", fmtNum(ov.load1,2), "load average")+
-    tile("Stockage", fmtNum(ov.disk_percent,1)+" %", "occupation /")+
-    tile("Services actifs", fmtNum(ov.services_active), "systemd")+
-    tile("Uptime", fmtDur(ov.uptime_s), "depuis le démarrage")+
+  dataInsights(ov,sr,(data.services||[]).filter(x=>x.service),data.builds,online);
+  let html='<div id="insights"></div><h2>Vue d’ensemble</h2><div class="grid">'+
+    tile("CPU", fmtNum(ov.cpu_percent,1)+" %", "charge processeur", HELP.cpu, ov.cpu_percent, lvlOf(ov.cpu_percent,70,90))+
+    tile("Mémoire", fmtNum(ov.mem_percent,1)+" %", fmtBytes(ov.mem_used)+" / "+fmtBytes(ov.mem_total), HELP.mem, ov.mem_percent, lvlOf(ov.mem_percent,80,90))+
+    tile("Température", fmtNum(ov.temp_cpu,1)+" °C", "CPU", HELP.temp, ov.temp_cpu, lvlOf(ov.temp_cpu,70,80))+
+    tile("Charge (1 min)", fmtNum(ov.load1,2), "load average", HELP.load)+
+    tile("Stockage", fmtNum(ov.disk_percent,1)+" %", "occupation /", HELP.disk, ov.disk_percent, lvlOf(ov.disk_percent,80,90))+
+    tile("Services actifs", fmtNum(ov.services_active), "systemd", HELP.svc)+
+    tile("Uptime", fmtDur(ov.uptime_s), "depuis le démarrage", HELP.up)+
     tile("Dernier relevé", ov.ts?fmtClock(ov.ts):"-", "")+
     '</div>';
 
@@ -226,6 +282,7 @@ function render(data){
     }
   }
   app.innerHTML=html;
+  showIns();
 }
 
 // --- Supervision (contrat morfhistory/1) : disponibilite + chronologie 24 h ----
@@ -249,11 +306,22 @@ function renderHistory(h){
   const today=days.length?days[days.length-1]:null;
   const evs=((h&&h.events)||{}).events||[];
   if(!h||(!evs.length&&!today&&!(g&&g.observed_seconds))){
+    INS.h=[];showIns();
     box.innerHTML='<h2>Supervision</h2><div class="chart"><p class="muted">Aucune mémoire de supervision pour cette machine. '+
       'Elle apparaît dès que le morfMonitor de cette machine tourne en 0.20+ (contrat <code>morfhistory/1</code>) et a émis un premier relevé.</p></div>';
     return;}
   let todayInc=0, todayObs=0;
   if(today){todayObs=today.observed_seconds||0;const sv=today.services||{};for(const k in sv)todayInc+=(sv[k].incidents?sv[k].incidents.count:0);}
+  {
+    const H=[],sv=(today&&today.services)||{};
+    const bad=Object.entries(sv).filter(e=>((e[1].incidents||{}).count||0)>0).sort((a,b)=>b[1].incidents.count-a[1].incidents.count);
+    if(todayInc>0)H.push(ins("warn","!","<b>"+todayInc+" incident(s) aujourd’hui</b> sur "+bad.length+" service(s) : "+bad.slice(0,3).map(e=>e[0]+" ("+e[1].incidents.count+")").join(", ")+(bad.length>3?"…":"")+"."));
+    else if(today)H.push(ins("good","✓","<b>Aucun incident aujourd’hui</b> sur les services supervisés."));
+    const crashes=evs.filter(e=>e.event==="service_crashed").length;
+    if(crashes>0)H.push(ins("bad","!","<b>"+crashes+" crash(s) de service</b> sur les dernières 24 h."));
+    if(g.availability!=null)H.push(ins("info","•","Disponibilité depuis le début du suivi : <b>"+pct(g.availability)+"</b>, pour "+fmtNum(g.total_incidents)+" incident(s) au total."));
+    INS.h=H;showIns();
+  }
   let html='<h2>Supervision <span class="muted" style="font-size:.8rem;font-weight:400">(mémoire de morfMonitor · 24 h détaillé, agrégats permanents)</span></h2>';
   html+='<div class="grid">'+
     tile("Disponibilité globale", pct(g.availability), "depuis le début")+
