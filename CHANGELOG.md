@@ -3,6 +3,12 @@
 Le format s'inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 et du [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [0.90.3] - 2026-12-09
+
+### Fixed
+
+- GitHub page stuck on loading since 0.90.2: the asset tooltip separator was a raw newline that broke the page script (syntax error). Versions are now joined with " | ".
+
 ## [0.90.2] - 2026-12-09
 
 ### Changed
