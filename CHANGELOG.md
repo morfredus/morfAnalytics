@@ -3,6 +3,18 @@
 Le format s'inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 et du [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [0.90.2] - 2026-12-09
+
+### Changed
+
+- GitHub page: hovering a grouped asset row lists each version with its download count.
+
+## [0.90.1] - 2026-12-09
+
+### Changed
+
+- GitHub page: "Téléchargements par asset" groups files of the same type across versions (version number stripped), shows the 8 most downloaded and folds the rest behind a link.
+
 ## [0.90.0] - 2026-12-09
 
 ### Added

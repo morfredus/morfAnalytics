@@ -332,13 +332,20 @@ function repoView(repo,ov,prev,d,alerts,per){
     <p class="muted" style="font-size:.85rem">Somme des uniques quotidiens sur la période : ${fmt(sumU("views_uniques"))} (ce n'est pas un nombre de personnes : un même visiteur compte chaque jour).</p>`;
   h+=`<h2>Alertes</h2>`+alertsHtml(alerts);
   h+=`<h2>Évolution quotidienne</h2><div id="chartbox">${chartCard(dates,s)}</div>`;
-  const assets=(d.assets||[]).slice().sort((a,b)=>(b.downloads_delta||0)-(a.downloads_delta||0));
+  // Un projet publie des dizaines de versions : on regroupe les fichiers de meme type
+  // (nom sans numero de version), on affiche les 8 premiers, le reste se deplie.
+  const grp={};
+  (d.assets||[]).forEach(a=>{const rx=/[-_ ]?v?(\d+(\.\d+)+([-.](rc|beta|alpha)\.?\d*)?)/i,mv=a.name.match(rx),k=a.name.replace(rx,"-*");
+    const g=grp[k]||(grp[k]={name:k,platform:a.platform,arch:a.architecture,dl:0,n:0});g.dl+=a.downloads_delta||0;g.n++;(g.v||(g.v=[])).push([mv?mv[1]:a.name,a.downloads_delta||0]);});
+  const assets=Object.values(grp).sort((a,b)=>b.dl-a.dl||a.name.localeCompare(b.name));
   h+=`<div class="two"><div><h2>Profil de la semaine (vues par jour)</h2><div class="card">${weekProfile(dates,s.views)}</div></div>
-    <div><h2>Téléchargements par asset</h2><div class="card">${assets.length?`<table id="t-assets"><thead><tr><th class="s">Asset</th><th class="s">Plateforme</th><th class="s num">Téléchargements</th></tr></thead><tbody>`+assets.map(a=>`<tr><td style="word-break:break-all">${esc(a.name)}</td><td>${esc(PLAT[a.platform]||a.platform)}${a.architecture&&a.architecture!=="none"?" · "+esc(a.architecture):""}</td><td class="num" data-sort="${a.downloads_delta||0}">${fmt(a.downloads_delta)}</td></tr>`).join("")+`</tbody></table>`:'<p class="muted">Aucune release suivie.</p>'}</div></div></div>
+    <div><h2>Téléchargements par asset</h2><div class="card">${assets.length?`<table id="t-assets"><thead><tr><th class="s">Type de fichier</th><th class="s">Plateforme</th><th class="s num">Téléchargements</th></tr></thead><tbody>`+assets.map((a,i)=>`<tr${i>=8?' class="more" hidden':''}><td style="word-break:break-all" title="${esc(a.v.sort((x,y)=>y[1]-x[1]).map(x=>x[0]+" : "+x[1]).join("
+"))}">${esc(a.name)}${a.n>1?` <span class="muted">· ${a.n} versions (détail au survol)</span>`:""}</td><td>${esc(PLAT[a.platform]||a.platform)}${a.arch&&a.arch!=="none"?" · "+esc(a.arch):""}</td><td class="num">${fmt(a.dl)}</td></tr>`).join("")+`</tbody></table>`+(assets.length>8?`<p style="margin:.5rem 0 0"><a href="#" id="a-more">Voir les ${assets.length-8} autres types</a></p>`:""):'<p class="muted">Aucune release suivie.</p>'}</div></div></div>
     <div class="two"><div><h2>Pages populaires · 14 jours</h2><div class="card">${barRows(ov.top_paths)}</div></div>
     <div><h2>Origine du trafic · 14 jours</h2><div class="card">${barRows(ov.top_referrers)}</div></div></div>`;
   return{html:h,after(){
-    wireChart(dates,s);bindSort($("t-assets"),[2]);
+    wireChart(dates,s);;
+    const am=$("a-more");if(am)am.onclick=e=>{e.preventDefault();document.querySelectorAll("#t-assets .more").forEach(r=>r.hidden=false);am.remove();};
     $("back").onclick=e=>{e.preventDefault();$("repo").value="";setQs({repo:""});load()};
   }};
 }
