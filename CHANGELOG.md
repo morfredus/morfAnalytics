@@ -3,6 +3,13 @@
 Le format s'inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 et du [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [0.91.0] - 2026-12-16
+
+### Added
+
+- Photo page: the shooting style. Two new dimensions, **Exposure mode** (manual, aperture priority, ...) and **Picture style** (the make's own name), with their cards next to the file type, as filters, in the matrix and in the saved views. They need morfPhoto 0.27.0 or later; with an older one they are hidden.
+- Cameras now come from morfPhoto with their make ("Nikon Z6"): the camera filter and the excluded cameras of the configuration must be written with these names.
+
 ## [0.90.3] - 2026-12-09
 
 ### Fixed

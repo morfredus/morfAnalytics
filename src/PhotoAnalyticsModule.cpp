@@ -627,6 +627,10 @@ QJsonObject PhotoAnalyticsModule::fetchMerged(const QStringList& sources) const 
     // a ses propres index, on ré-interne pour un espace d'index commun.
     QJsonArray gCam, gLens, gType, gCtx, gSubj;
     QHash<QString, int> ciCam, ciLens, ciType, ciCtx, ciSubj;
+    // Façon de prendre la photo (morfPhoto 0.26.0+) : mode d'exposition et style d'image.
+    QJsonArray gMode, gStyle, cMode, cStyle;
+    QHash<QString, int> ciMode, ciStyle;
+    bool anyShoot = false;
     // Bibliotheque (morfphoto-library/1) : dictionnaires globaux eux aussi, car chaque
     // morfPhoto numerote ses mots-cles et ses logiciels a sa facon.
     QJsonArray gKw, gSrc, gLbl;
@@ -703,6 +707,12 @@ QJsonObject PhotoAnalyticsModule::fetchMerged(const QStringList& sources) const 
         const QJsonArray dType = dict.value(QStringLiteral("file_type")).toArray();
         const QJsonArray dCtx = dict.value(QStringLiteral("context")).toArray();
         const QJsonArray dSubj = dict.value(QStringLiteral("subject")).toArray();
+        const bool hasShoot = cols.contains(QStringLiteral("exposure_mode"));
+        anyShoot = anyShoot || hasShoot;
+        const QJsonArray dMode = dict.value(QStringLiteral("exposure_mode")).toArray();
+        const QJsonArray dStyle = dict.value(QStringLiteral("picture_style")).toArray();
+        const QJsonArray modeCol = cols.value(QStringLiteral("exposure_mode")).toArray();
+        const QJsonArray styleCol = cols.value(QStringLiteral("picture_style")).toArray();
         const QJsonArray taken = cols.value(QStringLiteral("taken_at")).toArray();
         const QJsonArray camera = cols.value(QStringLiteral("camera")).toArray();
         const QJsonArray lens = cols.value(QStringLiteral("lens")).toArray();
@@ -780,6 +790,8 @@ QJsonObject PhotoAnalyticsModule::fetchMerged(const QStringList& sources) const 
             // préservé, distinct d'INCONNU (valeur du dictionnaire).
             cCtx.append(remap(at(ctxCol, i), dCtx, gCtx, ciCtx));
             cSubj.append(remap(at(subjCol, i), dSubj, gSubj, ciSubj));
+            cMode.append(remap(at(modeCol, i), dMode, gMode, ciMode));
+            cStyle.append(remap(at(styleCol, i), dStyle, gStyle, ciStyle));
             // Bibliotheque : une liste (etiquettes, mots-cles) est re-internee element par
             // element ; null (inconnu) est conserve, different de la liste vide (connue, vide).
             auto remapList = [&](const QJsonValue& v, const QJsonArray& srcDict, QJsonArray& gDict,
@@ -827,6 +839,12 @@ QJsonObject PhotoAnalyticsModule::fetchMerged(const QStringList& sources) const 
     };
     QJsonObject dictionaries{{"camera", gCam}, {"lens", gLens}, {"file_type", gType},
         {"context", gCtx}, {"subject", gSubj}};
+    if (anyShoot) {
+        columns.insert(QStringLiteral("exposure_mode"), cMode);
+        columns.insert(QStringLiteral("picture_style"), cStyle);
+        dictionaries.insert(QStringLiteral("exposure_mode"), gMode);
+        dictionaries.insert(QStringLiteral("picture_style"), gStyle);
+    }
     if (anyGps) {
         columns.insert(QStringLiteral("latitude"), cLat);
         columns.insert(QStringLiteral("longitude"), cLon);

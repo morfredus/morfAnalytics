@@ -160,7 +160,7 @@ function serializeFilters(){
     camExcl:[...S.camExcl], camOwned:[...S.camOwned],
     cam:names("cam"), lens:names("lens"), type:names("type"), folder:names("folder"),
     ctx:names("ctx"), subj:names("subj"),
-    rate:names("rate"), rej:names("rej"), pick:names("pick"), edit:names("edit"), src:names("src"), lbl:names("lbl"), kw:names("kw"),
+    rate:names("rate"), rej:names("rej"), pick:names("pick"), edit:names("edit"), src:names("src"), lbl:names("lbl"), kw:names("kw"), mode:names("mode"), style:names("style"),
     year:[...S.year], month:[...S.month],
     focal:S.focal.slice(), aperture:S.aperture.slice(), iso:S.iso.slice(), shutter:S.shutter.slice(),
     period:{from:S.period.from,to:S.period.to}
@@ -182,6 +182,8 @@ function labelToKey(d,label){
   if(d==="src"){const a=D.dict.source||[];for(let k=0;k<a.length;k++)if(a[k]===label||SRC_FR[a[k]]===label)return k;return -1;}
   if(d==="lbl"){const a=D.dict.color_label||[];for(let k=0;k<a.length;k++)if(a[k]===label||LABEL_FR[a[k]]===label)return k;return -1;}
   if(d==="kw")  return D.dict.keyword?D.dict.keyword.indexOf(label):-1;
+  if(d==="mode"){const a=D.dict.exposure_mode||[];for(let k=0;k<a.length;k++)if(a[k]===label||MODE_FR[a[k]]===label)return k;return -1;}
+  if(d==="style")return D.dict.picture_style?D.dict.picture_style.indexOf(label):-1;
   return -1;
 }
 // Persiste les exclusions LOCALES (hors périmètre imposé par la config) comme périmètre
@@ -196,7 +198,7 @@ function applyView(v){
   S.camOwned=new Set(v.camOwned||[]);
   saveOwned(S.camOwned,false);
   persistExcl();
-  ["cam","lens","type","folder","ctx","subj","rate","rej","pick","edit","src","lbl","kw"].forEach(d=>(v[d]||[]).forEach(lab=>{
+  ["cam","lens","type","folder","ctx","subj","rate","rej","pick","edit","src","lbl","kw","mode","style"].forEach(d=>(v[d]||[]).forEach(lab=>{
     const k=labelToKey(d,lab); if(k!==-1&&k!==null&&k!==undefined)S[d].add(k);
   }));
   (v.year||[]).forEach(y=>S.year.add(y));
@@ -226,7 +228,7 @@ function fmtF(v,d){return (v===null||v===undefined)?"-":v.toFixed(d===undefined?
 // period = fenêtre continue d'années (from..to) sur taken_at. camExcl = périmètre.
 function emptyFilters(){return {cam:new Set(),lens:new Set(),type:new Set(),folder:new Set(),
   ctx:new Set(),subj:new Set(),
-  rate:new Set(),rej:new Set(),pick:new Set(),edit:new Set(),src:new Set(),lbl:new Set(),kw:new Set(),place:new Set(),
+  rate:new Set(),rej:new Set(),pick:new Set(),edit:new Set(),src:new Set(),lbl:new Set(),kw:new Set(),mode:new Set(),style:new Set(),place:new Set(),
   year:new Set(),month:new Set(),focal:[],aperture:[],iso:[],shutter:[],
   period:{from:null,to:null},camExcl:new Set(),camOwned:new Set()};}
 const S=emptyFilters();
@@ -244,6 +246,9 @@ function buildDims(){
     folder:{label:"Dossier",  kind:"cat", col:"folder_id", key:i=>D.cols.folder_id[i],lab:k=>D.folders[k]??("#"+k)},
     ctx:   {label:"Contexte", kind:"cat", col:"context", key:i=>(D.cols.context?D.cols.context[i]:null), lab:k=>((D.dict.context&&D.dict.context[k])||("#"+k))},
     subj:  {label:"Sujet",    kind:"cat", col:"subject", key:i=>(D.cols.subject?D.cols.subject[i]:null), lab:k=>((D.dict.subject&&D.dict.subject[k])||("#"+k))},
+    // Façon de prendre la photo : null si ce morfPhoto ne fournit pas la colonne (version < 0.26.0).
+    mode:  {label:"Mode d'exposition", kind:"cat", key:i=>libVal("exposure_mode",i), lab:k=>{const n=(D.dict.exposure_mode||[])[k];return MODE_FR[n]||n||("#"+k);}},
+    style: {label:"Style d'image",     kind:"cat", key:i=>libVal("picture_style",i), lab:k=>(D.dict.picture_style&&D.dict.picture_style[k])??("#"+k)},
     year:  {label:"Année",    kind:"cat", key:i=>D.years[i],  lab:k=>String(k)},
     month: {label:"Mois",     kind:"cat", key:i=>D.months[i], lab:k=>MONTHS[k]||("#"+k)},
     // Bibliothèque (morfphoto-library/1) : null = inconnu, jamais une valeur par défaut.
@@ -265,8 +270,9 @@ function buildDims(){
   };
 }
 const CAT_DIMS=["cam","lens","type","folder","ctx","subj","year","month"];
-const LIB_DIMS=["rate","rej","pick","edit","src","lbl","kw"];
+const LIB_DIMS=["rate","rej","pick","edit","src","lbl","kw","mode","style"];
 const FDIMS=CAT_DIMS.concat(LIB_DIMS,["place"]);   // toutes les dimensions catégorielles filtrables
+const MODE_FR={manual:"manuel",program:"programme",aperture_priority:"priorité ouverture",shutter_priority:"priorité vitesse",creative:"créatif",action:"action",portrait:"portrait",landscape:"paysage"};
 const LABEL_FR={red:"rouge",yellow:"jaune",green:"vert",blue:"bleu",purple:"violet"};
 const SRC_FR={darktable:"darktable",xmp:"XMP générique",dxo:"DxO PhotoLab",lightcraft:"Lightcraft",file:"XMP embarqué"};
 // Lecture d'une colonne de la bibliothèque : null si ce morfPhoto ne la fournit pas.
@@ -660,7 +666,7 @@ function cameraTimeline(idx){
 // ---- Matrice analytique (croisement libre X × Y × mesure) --------------------
 const MEASURES={count:"Nombre de photos",medfocal:"Focale médiane (mm)",medaperture:"Ouverture médiane",
   mediso:"ISO médian",medshutter:"Vitesse médiane",avgrate:"Note moyenne",edrate:"Taux de retouche"};
-const MX_DIMS=["cam","lens","type","folder","ctx","subj","year","month","focal","aperture","iso","shutter","rate","rej","pick","edit","src"];
+const MX_DIMS=["cam","lens","type","folder","ctx","subj","year","month","focal","aperture","iso","shutter","rate","rej","pick","edit","src","mode","style"];
 const LIB_MX=["rate","rej","pick","edit","src"], LIB_MEASURES=["avgrate","edrate"];
 // Étiquette de bucket d'une photo pour une dimension (null si non classable).
 function bucketLabel(dim,i){
@@ -688,7 +694,7 @@ function measureVal(idx,measure){
   return "";
 }
 function matrixBlock(){
-  const mxd=MX_DIMS.filter(d=>D.lib||!LIB_MX.includes(d));
+  const mxd=MX_DIMS.filter(d=>(D.lib||!LIB_MX.includes(d))&&(D.cols.exposure_mode||(d!=="mode"&&d!=="style")));
   const opts=(cur)=>mxd.map(d=>'<option value="'+d+'"'+(cur===d?" selected":"")+'>'+DIMS[d].label+'</option>').join("");
   const mopts=Object.keys(MEASURES).filter(k=>MEASURES[k]&&(D.lib||!LIB_MEASURES.includes(k))).map(k=>'<option value="'+k+'"'+(MX.measure===k?" selected":"")+'>'+MEASURES[k]+'</option>').join("");
   let h='<div class="controls"><label class="muted">Lignes</label><select id="mxrow">'+opts(MX.row)+'</select>'+
@@ -954,7 +960,9 @@ function render(){
       '<div class="cols"><div><h3>Sensibilité ISO</h3>'+rangeCard("iso")+'</div>'+
       '<div><h3>Ouvertures</h3>'+rangeCard("aperture")+'</div></div>'+
       '<div class="cols"><div><h3>Vitesses d\'obturation</h3>'+rangeCard("shutter")+'</div>'+
-      '<div><h3>Type de fichier</h3>'+catCard("type")+'</div></div>', false);
+      '<div><h3>Type de fichier</h3>'+catCard("type")+'</div></div>'+
+      (D.cols.exposure_mode?'<div class="cols"><div><h3>Mode d\'exposition</h3>'+catCard("mode")+'</div>'+
+        '<div><h3>Style d\'image</h3>'+catCard("style")+'</div></div>':''), false);
 
   h+=sec("Analyses croisées",
       '<h3>Matrice analytique</h3><div class="card">'+matrixBlock()+'</div>'+
