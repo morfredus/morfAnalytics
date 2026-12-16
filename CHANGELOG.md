@@ -3,6 +3,12 @@
 Le format s'inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 et du [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [0.91.1] - 2026-12-16
+
+### Fixed
+
+- Photo page: "Cannot read properties of undefined (reading 'size')" since 0.91.0. The snapshot of the filters used by the comparisons did not carry the new exposure mode and picture style filters.
+
 ## [0.91.0] - 2026-12-16
 
 ### Added

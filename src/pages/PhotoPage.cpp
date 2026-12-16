@@ -729,7 +729,7 @@ function matrixBlock(){
 // ---- Comparaison par groupes de filtres --------------------------------------
 function snapFilters(){return {cam:new Set(S.cam),lens:new Set(S.lens),type:new Set(S.type),folder:new Set(S.folder),
   ctx:new Set(S.ctx),subj:new Set(S.subj),
-  rate:new Set(S.rate),rej:new Set(S.rej),pick:new Set(S.pick),edit:new Set(S.edit),src:new Set(S.src),lbl:new Set(S.lbl),kw:new Set(S.kw),place:new Set(S.place),
+  rate:new Set(S.rate),rej:new Set(S.rej),pick:new Set(S.pick),edit:new Set(S.edit),src:new Set(S.src),lbl:new Set(S.lbl),kw:new Set(S.kw),mode:new Set(S.mode),style:new Set(S.style),place:new Set(S.place),
   year:new Set(S.year),month:new Set(S.month),focal:S.focal.map(r=>r.slice()),aperture:S.aperture.map(r=>r.slice()),
   iso:S.iso.map(r=>r.slice()),shutter:S.shutter.map(r=>r.slice()),period:{...S.period},camExcl:new Set(S.camExcl),camOwned:new Set(S.camOwned)};}
 function describeFilters(F){
