@@ -500,6 +500,38 @@ void HttpServer::handleRequest(QTcpSocket* sock, const QByteArray& method,
             }
         }
     }
+    else if (path == "/photo/analysis") {
+        // Relais vers le moteur d'analyse de morfPhoto (Sillage) : le corps est une requete du
+        // contrat du moteur, la reponse est la sienne. ?source=<url> choisit la phototheque,
+        // sinon la source configuree. Une seule photothèque par requete (une base = un moteur).
+        auto* module = m_registry
+            ? qobject_cast<PhotoAnalyticsModule*>(m_registry->firstOfType(QStringLiteral("photo")))
+            : nullptr;
+        if (!module) {
+            code = 503; reason = "Service Unavailable";
+            out = "{\"error\":\"aucun module 'photo' configure\"}";
+        } else if (method != "POST") {
+            code = 405; reason = "Method Not Allowed";
+            out = "{\"error\":\"use POST /photo/analysis\"}";
+        } else {
+            QString source;
+            const int qm = rawPath.indexOf('?');
+            if (qm >= 0)
+                source = QUrlQuery(QString::fromUtf8(rawPath.mid(qm + 1)))
+                             .queryItemValue(QStringLiteral("source"), QUrl::FullyDecoded);
+            if (source.isEmpty())
+                source = module->sourceUrl();
+            bool okA = false;
+            QString err;
+            const QByteArray res = module->analysisSync(source, body, &okA, &err);
+            if (!okA) {
+                code = 502; reason = "Bad Gateway";
+                out = toJson(QJsonObject{{"error", err}});
+            } else {
+                out = res;
+            }
+        }
+    }
     else if (path == "/photo/practice") {
         // Périmètre « boîtiers possédés » : GET pour le relire, POST pour l'enregistrer
         // dans l'état du service (modifiable depuis l'onglet Configuration).

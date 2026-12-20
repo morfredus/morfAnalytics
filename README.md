@@ -2,7 +2,7 @@
 
 *Read in another language: **English** (this document) · [Français](README.fr.md).*
 
-[![Version](https://img.shields.io/badge/version-0.91.1-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.92.0-blue)](CHANGELOG.md)
 ![C++](https://img.shields.io/badge/C%2B%2B-17-00599C?logo=cplusplus)
 ![Qt](https://img.shields.io/badge/Qt-6-41CD52?logo=qt)
 ![Build](https://img.shields.io/badge/CMake-3.21+-064F8C?logo=cmake)
@@ -117,7 +117,7 @@ needs the same key here: `api_key` in the `photo` module for every station, or
 missing or refused key is reported as such, not as a network failure.
 
 When morfPhoto reads the photo library (0.19.0 and later, `sidecars.providers`), a
-**Tri et retouche** tab appears on `/photo`: rating distribution, reject rate, colour labels,
+**Profil** and **Qualité** tabs (morfPhoto 0.28.0, calculated by the Sillage engine, same filters as Exploration) describe the practice and say how much of each field is really known. A rating of 0 means "not rated", and a focal length, aperture, shutter speed or ISO of 0 is not a measure. On Exploration, the median tiles, the matrix and the comparison of groups are calculated by the same engine (the local calculation stays the fallback). The **Tri et retouche** tab appears on `/photo`: rating distribution, reject rate, colour labels,
 the program that wrote each sidecar, the share of edited photos and the mean rating by year,
 camera body, lens and photographic context, and the most used keywords. It uses the same single
 filter system as the Exploration tab: a click on a rating, a label or a keyword filters the

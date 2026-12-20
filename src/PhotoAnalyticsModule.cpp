@@ -487,6 +487,45 @@ QJsonObject PhotoAnalyticsModule::fetchJsonSync(const QString& sourceUrl, const 
     return obj;
 }
 
+QByteArray PhotoAnalyticsModule::analysisSync(const QString& sourceUrl, const QByteArray& request,
+                                              bool* ok, QString* error) const {
+    if (ok) *ok = false;
+    if (sourceUrl.isEmpty()) {
+        if (error) *error = QStringLiteral("source vide");
+        return {};
+    }
+    QString base = sourceUrl;
+    while (base.endsWith(QLatin1Char('/')))
+        base.chop(1);
+    QNetworkAccessManager nam;
+    QNetworkRequest req{QUrl(base + QStringLiteral("/api/v1/analysis"))};
+    req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+    // Le premier appel charge le jeu de photos dans le moteur : quelques secondes sur une grosse base.
+    const int ms = 60000;
+    req.setTransferTimeout(ms);
+    applyAuth(req, base);
+    QEventLoop loop;
+    QNetworkReply* reply = nam.post(req, request);
+    QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+    QTimer guard;
+    guard.setSingleShot(true);
+    QObject::connect(&guard, &QTimer::timeout, &loop, &QEventLoop::quit);
+    guard.start(ms + 2000);
+    loop.exec();
+    if (reply->isRunning())
+        reply->abort();
+    if (reply->error() != QNetworkReply::NoError) {
+        if (error) *error = isAuthFailure(reply) ? authFailureText(!apiKeyFor(base).isEmpty())
+                                                 : reply->errorString();
+        reply->deleteLater();
+        return {};
+    }
+    const QByteArray out = reply->readAll();
+    reply->deleteLater();
+    if (ok) *ok = true;
+    return out;
+}
+
 QJsonObject PhotoAnalyticsModule::fetchDatasetSync(const QString& sourceUrl, bool* ok,
                                                    QString* error) const {
     // Le dataset d'une vraie photothèque dépasse largement 8 s : un timeout trop
@@ -809,7 +848,11 @@ QJsonObject PhotoAnalyticsModule::fetchMerged(const QStringList& sources) const 
             cLat.append(at(gpsLatCol, i));
             cLon.append(at(gpsLonCol, i));
             cGps.append(remap(at(gpsSrcCol, i), gpsDictSrc, gGps, ciGps));
-            cRating.append(at(lRating, i));
+            // Note 0 = « non noté » (comme Sillage) : une absence, jamais une note de zéro étoile.
+            {
+                const QJsonValue rv = at(lRating, i);
+                cRating.append((rv.isDouble() && rv.toDouble() <= 0) ? QJsonValue() : rv);
+            }
             cRejected.append(at(lRejected, i));
             cPicked.append(at(lPicked, i));
             cEdited.append(at(lEdited, i));

@@ -79,6 +79,12 @@ public:
     // avec délai maximal) : la page ne pilote alors pas la source périodique du module,
     // elle analyse la photothèque désignée. Vide/injoignable => reachable=false.
     QJsonObject fetchNow(const QString& sourceUrl) const;
+    // Source configuree (celle du cycle periodique).
+    QString sourceUrl() const { return m_sourceUrl; }
+    // Relaie une requete du moteur d'analyse (Sillage, embarque dans morfPhoto) : POST
+    // /api/v1/analysis. Renvoie la reponse JSON telle quelle ; vide + `error` si morfPhoto
+    // est injoignable ou trop ancien (404).
+    QByteArray analysisSync(const QString& sourceUrl, const QByteArray& request, bool* ok, QString* error) const;
 
     // Postes morfPhoto CONNUS : sources déclarées (config) + découvertes par beacon
     // (capacité photo_index). [{ url, host, online, configured }]. La page /photo s'en

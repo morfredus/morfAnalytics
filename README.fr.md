@@ -2,7 +2,7 @@
 
 *Lire dans une autre langue : [English](README.md) · **Français** (ce document).*
 
-[![Version](https://img.shields.io/badge/version-0.91.1-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.92.0-blue)](CHANGELOG.md)
 ![C++](https://img.shields.io/badge/C%2B%2B-17-00599C?logo=cplusplus)
 ![Qt](https://img.shields.io/badge/Qt-6-41CD52?logo=qt)
 ![Build](https://img.shields.io/badge/CMake-3.21+-064F8C?logo=cmake)
@@ -140,7 +140,7 @@ source de vérité reste MeteoHub.
   postes, ou `api_keys` pour en donner une par poste (`{"pi4fred": "..."}`, hôte ou
   `hôte:port`). Une clé absente ou refusée est signalée comme telle, pas comme une
   panne réseau.
-  Quand morfPhoto lit la bibliothèque photo (0.19.0 et suivantes, `sidecars.providers`), un onglet
+  Quand morfPhoto lit la bibliothèque photo (0.19.0 et suivantes, `sidecars.providers`), des onglets **Profil** et **Qualité** (morfPhoto 0.28.0, calculés par le moteur Sillage, mêmes filtres que l'Exploration) décrivent la pratique et disent ce qui est réellement connu de chaque champ. Une note de 0 veut dire « non noté », et une focale, une ouverture, une vitesse ou un ISO à 0 n'est pas une mesure. Dans l'Exploration, les médianes, la matrice et la comparaison de groupes sont calculées par ce même moteur (le calcul local reste le repli). Un onglet
   **Tri et retouche** apparaît sur `/photo` : répartition des notes, taux de rejet, étiquettes de
   couleur, logiciel qui a écrit chaque sidecar, part de photos retouchées et note moyenne par année,
   boîtier, objectif et contexte photographique, mots-clés les plus utilisés. Il partage le système

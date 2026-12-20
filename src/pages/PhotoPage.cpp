@@ -108,6 +108,8 @@ vitesses, périodes&hellip; La donnée reste souveraine dans morfPhoto ; ici on 
 <div class="tabs" id="tabs">
   <button class="tab on" data-tab="explore">Exploration</button>
   <button class="tab" id="tablib" data-tab="library" style="display:none">Tri et retouche</button>
+  <button class="tab eng" data-tab="profile" style="display:none">Profil</button>
+  <button class="tab eng" data-tab="quality" style="display:none">Qualit&eacute;</button>
   <button class="tab" data-tab="config">Configuration</button>
 </div>
 <div id="app"><p class="muted">Chargement des donn&eacute;es&hellip;</p></div>
@@ -145,7 +147,7 @@ function reloadPractice(){
       : "Rechargé : aucun boîtier enregistré (tous comptent).";
   }).catch(e=>{const el=$("#ownsave"); if(el) el.textContent="Relecture impossible : "+e;});
 }
-let TAB="explore";   // onglet courant : "explore" | "library" | "config"
+let TAB="explore";   // onglet courant : "explore" | "library" | "profile" | "quality" | "config"
 
 // --- Vues enregistrées : un jeu de filtres nommé, réappliquable d'un clic --------
 // Cas type : « ma pratique réelle » qui exclut smartphones et boîtiers jamais possédés
@@ -398,6 +400,7 @@ function reload(){
   });
 }
 function init(snap){
+  ENGC={}; ENGLAB=null;   // nouvelles données : les réponses du moteur ne valent plus
   if(!snap||!snap.reachable){
     const src=snap&&snap.source_url?esc(snap.source_url):"(non configur&eacute;e)";
     const err=snap&&snap.last_error?esc(snap.last_error):"";
@@ -420,6 +423,10 @@ function init(snap){
 }
 function decode(snap){
   const ds=snap.dataset||{}, cols=ds.columns||{}, dict=ds.dictionaries||{};
+  // Comme le moteur Sillage : une focale, une ouverture, une vitesse ou un ISO à 0 (ou moins) est une
+  // valeur inutilisable, jamais une mesure. Sans cela, un 0 tirerait les médianes vers le bas.
+  ["focal_length","aperture","iso","shutter_speed_s"].forEach(c=>{
+    if(Array.isArray(cols[c])) cols[c]=cols[c].map(v=>(typeof v==="number"&&v<=0)?null:v);});
   const nCols=(cols.taken_at||[]).length;
   const n=Math.max(ds.count||0,nCols);
   const years=new Array(n), months=new Array(n);
@@ -651,15 +658,21 @@ function cameraTimeline(idx){
     e.count++; const t=c.taken_at[i];
     if(t){if(e.min===null||t<e.min)e.min=t; if(e.max===null||t>e.max)e.max=t;}
     if(y!==null){e.years.add(y); if(y<y0)y0=y; if(y>y1)y1=y;}}
-  if(!per.size||!isFinite(y0)) return '<p class="muted">aucune donn&eacute;e datée</p>';
-  const rows=[...per.entries()].sort((a,b)=>b[1].count-a[1].count);
+  if(!per.size||!isFinite(y0)) return timelineHtml(null);
+  const rows=[...per.entries()].sort((a,b)=>b[1].count-a[1].count).map(([k,e])=>({name:D.dict.camera[k]||("#"+k),count:e.count,years:e.years,
+    p:(e.min&&e.max)?(e.min.slice(0,7)+"→"+e.max.slice(0,7)):""}));
+  return timelineHtml({y0,y1,rows});
+}
+// Le dessin de la chronologie, que les données viennent du calcul local ou du moteur.
+function timelineHtml(t){
+  if(!t) return '<p class="muted">aucune donn&eacute;e datée</p>';
+  const {y0,y1,rows}=t;
   let head='<div class="row"><span class="lab muted">bo&icirc;tier</span><span class="tl">';
   for(let y=y0;y<=y1;y++)head+='<span style="background:transparent;color:var(--muted);font-size:.6rem;text-align:center">'+("'"+String(y).slice(2))+'</span>';
   head+='</span><span class="val muted">photos</span></div>';
-  const body=rows.map(([k,e])=>{let cells="";for(let y=y0;y<=y1;y++)cells+='<span class="'+(e.years.has(y)?"u":"")+'" title="'+y+'"></span>';
-    const name=D.dict.camera[k]||("#"+k); const p=(e.min&&e.max)?(e.min.slice(0,7)+"→"+e.max.slice(0,7)):"";
-    return '<div class="row"><span class="lab" title="'+esc(name)+'">'+esc(name)+'</span><span class="tl">'+cells+
-      '</span><span class="val mono">'+fr(e.count)+'</span></div><div class="note" style="margin-left:9.6rem">'+esc(p)+'</div>';}).join("");
+  const body=rows.map(e=>{let cells="";for(let y=y0;y<=y1;y++)cells+='<span class="'+(e.years.has(y)?"u":"")+'" title="'+y+'"></span>';
+    return '<div class="row"><span class="lab" title="'+esc(e.name)+'">'+esc(e.name)+'</span><span class="tl">'+cells+
+      '</span><span class="val mono">'+fr(e.count)+'</span></div><div class="note" style="margin-left:9.6rem">'+esc(e.p)+'</div>';}).join("");
   return head+body;
 }
 
@@ -709,7 +722,7 @@ function matrixBlock(){
     rowSet.add(r);colSet.add(c);
     const key=r+""+c; let arr=cell.get(key); if(!arr){arr=[];cell.set(key,arr);} arr.push(i);
   }
-  if(!rowSet.size){h+='<p class="muted">aucune donn&eacute;e pour ce croisement</p>';return h;}
+  if(!rowSet.size){h+='<div id="eng-mx"><p class="muted">aucune donn&eacute;e pour ce croisement</p></div>';return h;}
   const rows=orderLabels(MX.row,rowSet), colsL=orderLabels(MX.col,colSet);
   const cap=40;   // garde-fou d'affichage
   const rowsC=rows.slice(0,cap), colsC=colsL.slice(0,cap);
@@ -723,7 +736,7 @@ function matrixBlock(){
   }
   t+='</table></div>';
   if(rows.length>cap||colsL.length>cap)t+='<p class="note">Affichage limité à '+cap+' lignes/colonnes ; affinez les filtres.</p>';
-  return h+t;
+  return h+'<div id="eng-mx">'+t+'</div>';
 }
 
 // ---- Comparaison par groupes de filtres --------------------------------------
@@ -766,6 +779,13 @@ function libCompareRows(iA,iB){
     r("Mots-clés les plus utilisés",top(iA,"kw"),top(iB,"kw"))+
     r("Logiciels",top(iA,"src"),top(iB,"src"));
 }
+function grpTable(A,B){
+  const r=(lab,x,y)=>'<tr><td class="muted">'+lab+'</td><td>'+x+'</td><td>'+y+'</td></tr>';
+  return '<table><tr><th></th><th class="A">Groupe A</th><th class="B">Groupe B</th></tr>'+
+    r("Photos",fr(A.n),fr(B.n))+r("Focale médiane",A.mf,B.mf)+r("Ouverture médiane",A.ma,B.ma)+
+    r("ISO médian",A.mi,B.mi)+r("Vitesse médiane",A.ms,B.ms)+r("Top focales",A.tf,B.tf)+
+    r("Objectifs les plus utilisés",A.tl,B.tl)+libCompareRows(filteredWith(GRP.a),filteredWith(GRP.b))+'</table>';
+}
 function groupsBlock(){
   let h='<div class="controls"><button class="btn" id="capA">capturer les filtres → Groupe A</button>'+
     '<button class="btn" id="capB">→ Groupe B</button><button class="btn" id="capClr">vider</button></div>';
@@ -774,10 +794,7 @@ function groupsBlock(){
   if(GRP.a&&GRP.b){
     const A=groupMetrics(GRP.a),B=groupMetrics(GRP.b);
     const r=(lab,x,y)=>'<tr><td class="muted">'+lab+'</td><td>'+x+'</td><td>'+y+'</td></tr>';
-    h+='<table><tr><th></th><th class="A">Groupe A</th><th class="B">Groupe B</th></tr>'+
-      r("Photos",fr(A.n),fr(B.n))+r("Focale médiane",A.mf,B.mf)+r("Ouverture médiane",A.ma,B.ma)+
-      r("ISO médian",A.mi,B.mi)+r("Vitesse médiane",A.ms,B.ms)+r("Top focales",A.tf,B.tf)+
-      r("Objectifs les plus utilisés",A.tl,B.tl)+libCompareRows(filteredWith(GRP.a),filteredWith(GRP.b))+'</table>';
+    h+='<div id="eng-grp">'+grpTable(A,B)+'</div>';
   } else h+='<p class="note">Construisez un sous-ensemble avec les filtres, capturez-le comme Groupe A, changez les filtres, capturez le Groupe B.</p>';
   return h;
 }
@@ -920,7 +937,8 @@ function render(){
   // Mémoriser l'état des sections encore présentes avant de reconstruire #app.
   document.querySelectorAll("#app details.sec").forEach(d=>{SEC_OPEN[d.getAttribute("data-sec")]=d.open;});
   if(TAB==="config"){ $("#app").innerHTML=configPanel(); wireConfig(); return; }
-  if(TAB==="library"&&D.lib){ $("#app").innerHTML=libraryPanel(); wire(); return; }
+  if(TAB==="library"&&D.lib){ $("#app").innerHTML=libraryPanel(); wire(); engineDriftOverlay(); return; }
+  if(TAB==="profile"||TAB==="quality"){ engineTab(TAB); return; }
   const idx=filtered();
   let h="";
   h+=filtersPanel();
@@ -929,7 +947,7 @@ function render(){
   // d'abord la vue d'ensemble, le temporel et le matériel ; les réglages fins et les
   // analyses croisées ne se déplient que si on les demande.
   h+=sec("Vue d'ensemble",
-      tiles(idx)+'<h3>Tendances (médianes)</h3>'+statTiles(idx), true);
+      tiles(idx)+'<h3>Tendances (médianes)</h3><div id="eng-stat">'+statTiles(idx)+'</div>', true);
 
   h+=sec("Contexte et sujet",
       presetsBar()+
@@ -948,7 +966,7 @@ function render(){
       '<div class="cols"><div><h3>Boîtiers</h3>'+catCard("cam")+'</div>'+
       '<div><h3>Objectifs</h3>'+catCard("lens",
         (S.lens.size?'<p class="note">Boîtiers associés&nbsp;: '+esc(countCat(idx,"cam").rows.map(r=>r.label+" ("+r.count+")").join(", ")||"-")+'</p>':''))+'</div></div>'+
-      '<h3>Boîtiers - chronologie</h3><div class="card">'+cameraTimeline(idx)+'</div>', true);
+      '<h3>Boîtiers - chronologie</h3><div class="card" id="eng-tl">'+cameraTimeline(idx)+'</div>', true);
 
   if(D.gps)h+=sec("Où - lieux",mapPanel(),false);
 
@@ -976,6 +994,7 @@ function render(){
 
   $("#app").innerHTML=h;
   wire();
+  engineOverlay();
 }
 
 // ---- Lieux : carte de chaleur sans fond de carte -------------------------------
@@ -997,8 +1016,9 @@ function computePlaces(){
 }
 // Photos du périmètre SANS le filtre de lieu : les autres cases restent visibles pour en choisir plusieurs.
 function mapIdx(){const F=snapFilters();F.place=new Set();return filteredWith(F);}
-function mapCells(idx){const m=new Map();for(const i of idx){const k=D.placeKeys?D.placeKeys[i]:null;if(k===null||k===undefined)continue;m.set(k,(m.get(k)||0)+1);}return m;}
-let MAPST=null;
+function mapCells(idx){if(MAPENG&&MAPENG.sig===mapSig())return MAPENG.cells;const m=new Map();for(const i of idx){const k=D.placeKeys?D.placeKeys[i]:null;if(k===null||k===undefined)continue;m.set(k,(m.get(k)||0)+1);}return m;}
+let MAPST=null, MAPENG=null;   // MAPENG : cases calculées par le moteur pour la requête courante
+function mapSig(){const F=snapFilters();F.place=new Set();return JSON.stringify([PLACE_STEP,engineQuery(F)]);}
 // Contours des pays (Natural Earth 1:110m, embarqués dans le service) : le fond de la carte, sans aucun
 // appel extérieur. Grossier à dessein (dizaines de km d'erreur) : il situe les amas, il ne cadastre rien.
 let OUTLINE=null, OUTLINE_REQ=false;
@@ -1023,6 +1043,7 @@ function drawOutline(ctx,X,Y,W,H,pad,lat0,lat1,lon0,lon1,color){
   }
   ctx.restore();
 }
+function topPlaces(rows){return bars(rows.slice(0,12),{filterKey:"place",isOn:r=>S.place.has(r.key)});}
 function mapPanel(){
   const idx=mapIdx(), cells=mapCells(idx); let located=0; cells.forEach(v=>{located+=v;});
   const steps=[[1,"1° (≈ 110 km)"],[0.1,"0,1° (≈ 11 km)"],[0.01,"0,01° (≈ 1 km)"]];
@@ -1033,7 +1054,7 @@ function mapPanel(){
     denom(located,idx.length)+
     (cells.size?'<canvas id="map" width="900" height="380"></canvas>':'<p class="muted">aucune photo géolocalisée dans ce périmètre</p>')+
     '<div class="note" id="mapinfo">Un clic sur une case filtre toute la page sur ce lieu ; plusieurs cases se cumulent.</div>'+
-    '<h3>Lieux les plus photographiés</h3><div class="card">'+bars(top.rows.slice(0,12),{filterKey:"place",isOn:r=>S.place.has(r.key)})+'</div>'+
+    '<h3>Lieux les plus photographiés</h3><div class="card" id="eng-top">'+topPlaces(top.rows)+'</div>'+
     '<p class="note">Carte de chaleur avec un fond de contours de pays embarqué (grossier : il situe, il ne cadastre pas) : aucune image n\'est chargée depuis l\'extérieur. '+
     'La position vient du fichier (EXIF) ou, à défaut, d\'un sidecar. Une case est désignée par son coin sud-ouest.</p>';
 }
@@ -1119,18 +1140,22 @@ function keywordDrift(idx,years){
   for(const i of idx){const y=D.years[i], a=kw[i]; if(y===null||y===undefined||a===null||a===undefined)continue;
     known.set(y,(known.get(y)||0)+1);
     for(const k of a){tot.set(k,(tot.get(k)||0)+1); const key=k+"|"+y; per.set(key,(per.get(key)||0)+1);}}
-  const top=[...tot.entries()].sort((a,b)=>b[1]-a[1]).slice(0,10).map(e=>e[0]);
+  const top=[...tot.entries()].sort((a,b)=>b[1]-a[1]).slice(0,10).map(e=>({label:DIMS.kw.lab(e[0]),n:e[0]}));
+  return keywordTable(top,(k,y)=>per.get(k+"|"+y)||0,y=>known.get(y)||0,years);
+}
+// Le tableau des mots-clés, que les nombres viennent du calcul local ou du moteur.
+function keywordTable(top,perFn,knownFn,years){
   if(!top.length)return '<p class="muted">aucun mot-clé connu dans ce périmètre</p>';
   let h='<table class="heat"><tr><th>Mot-clé</th>'+years.map(y=>'<th class="n">'+y+'</th>').join("")+'</tr>';
-  for(const k of top){
-    h+='<tr><td class="h">'+esc(DIMS.kw.lab(k))+'</td>';
-    for(const y of years){const kn=known.get(y)||0, n=per.get(k+"|"+y)||0, p=kn?n/kn:null;
-      h+='<td class="c" style="'+(p===null?"":"background:rgba(90,155,255,"+(0.08+0.8*p).toFixed(2)+")")+'" title="'+esc(DIMS.kw.lab(k)+" "+y+" : "+n+" / "+kn+" photos avec une liste connue")+'">'+(p===null?"·":Math.round(p*100)+"%")+'</td>';}
+  for(const t of top){
+    h+='<tr><td class="h">'+esc(t.label)+'</td>';
+    for(const y of years){const kn=knownFn(y), n=perFn(t.n,y), p=kn?n/kn:null;
+      h+='<td class="c" style="'+(p===null?"":"background:rgba(90,155,255,"+(0.08+0.8*p).toFixed(2)+")")+'" title="'+esc(t.label+" "+y+" : "+n+" / "+kn+" photos avec une liste connue")+'">'+(p===null?"·":Math.round(p*100)+"%")+'</td>';}
     h+='</tr>';}
   return h+'</table><p class="note">Part des photos de l\'année portant le mot-clé, parmi celles dont les mots-clés sont connus.</p>';
 }
-function driftPanel(idx){
-  const rows=yearStats(idx);
+function driftPanel(idx){return '<div id="eng-drift">'+driftHtml(yearStats(idx),()=>keywordDrift(idx,yearStats(idx).map(r=>r.y)))+'</div>';}
+function driftHtml(rows,kwHtml){
   if(rows.length<2)return '<p class="muted">Au moins deux années datées sont nécessaires pour une dérive.</p>';
   const avg=r=>r.rt?r.rs/r.rt:null, pc=(a,b)=>b?a*100/b:null, B="#5a9bff", O="#e0a030", G="#4cc38a";
   const fmtStar=v=>v.toFixed(1).replace(".",",")+" ★", fmtPct=v=>Math.round(v)+" %";
@@ -1141,7 +1166,7 @@ function driftPanel(idx){
       lineChart("Retouche et rejet par année",rows,[
         {name:"retouchées",color:O,val:r=>pc(r.ed,r.edK),known:r=>r.edK},
         {name:"rejetées",color:G,val:r=>pc(r.rj,r.rjK),known:r=>r.rjK}],{max:100,fmt:fmtPct})+'</div></div></div>'+
-    '<h3>Mots-clés par année</h3><div class="card" style="overflow-x:auto">'+keywordDrift(idx,rows.map(r=>r.y))+'</div>';
+    '<h3>Mots-clés par année</h3><div class="card" style="overflow-x:auto">'+kwHtml()+'</div>';
 }
 
 // ---- Onglet « Tri et retouche » (bibliothèque photo) -------------------------
@@ -1291,6 +1316,332 @@ function wire(){
   wireMap();
 }
 
+// ---- Moteur d'analyse (Sillage, embarqué dans morfPhoto) ----------------------
+// Les onglets Profil et Qualité n'ont aucun calcul ici : la page envoie les filtres au
+// moteur (POST /photo/analysis, relayé à morfPhoto) et affiche ce qui revient. Une seule
+// photothèque par requête (la première cochée) : une base, un moteur. Les mots sont d'ici,
+// le moteur ne renvoie que des chiffres. La note 0 y est « non noté », comme dans la page.
+let ENG=null;          // null = pas encore sondé, true/false = moteur disponible ou non
+let ENGC={};           // réponses déjà reçues, par requête (vidé à chaque rechargement des données)
+let engSeq=0;
+function engineSource(){return SEL.size?"?source="+encodeURIComponent([...SEL][0]):"";}
+function engineCall(req){
+  return fetch("/photo/analysis"+engineSource(),{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify(Object.assign({v:1},req))}).then(r=>r.json()).then(d=>{
+      if(d&&d.ok) return d.result;
+      throw new Error(d&&d.error?(d.error.message||d.error):"réponse inattendue");});
+}
+function engineCached(req){
+  const k=JSON.stringify(req); if(ENGC[k]) return Promise.resolve(ENGC[k]);
+  return engineCall(req).then(r=>{ENGC[k]=r;return r;});
+}
+// Boîtiers et objectifs : la page et le moteur n'écrivent pas toujours le même nom (« Nikon D7200 »
+// contre « D7200 »). On retrouve l'étiquette du moteur ; sans correspondance, le filtre est signalé
+// au lieu de renvoyer zéro photo sans explication.
+let ENGLAB=null, ENGMISS=[];
+function engineLabels(){
+  if(ENGLAB) return Promise.resolve(ENGLAB);
+  return Promise.all([engineCall({op:"histogram",dim:"camera"}),engineCall({op:"histogram",dim:"lens"})]).then(([c,l])=>{
+    ENGLAB={camera:c.rows.map(r=>r.key),lens:l.rows.map(r=>r.key)}; return ENGLAB;});
+}
+function engineLabel(kind,label,quiet){
+  const list=(ENGLAB&&ENGLAB[kind])||[], x=String(label).toLowerCase();
+  let hit=list.find(e=>e.toLowerCase()===x);
+  if(!hit) hit=list.filter(e=>{const y=e.toLowerCase();return x.endsWith(" "+y)||y.endsWith(" "+x);}).sort((a,b)=>b.length-a.length)[0];
+  if(!hit&&!quiet) ENGMISS.push(label);
+  return hit||null;
+}
+// Sens inverse, pour afficher les noms de la page (« Nikon D7200 ») et non ceux du moteur (« D7200 »).
+function pageLabel(kind,engLabel){
+  const arr=(D.dict&&D.dict[kind])||[];
+  return arr.find(p=>engineLabel(kind,p,true)===engLabel)||engLabel;
+}
+// Filtres de la page -> requête du moteur : mêmes critères, étiquettes brutes du jeu de données.
+function engineQuery(F){
+  F=F||S;
+  ENGMISS=[];
+  const f={}, q={filters:f}, dict=D.dict||{};
+  const gear=(kind,set,arr)=>[...set].map(k=>(arr||[])[k]).filter(v=>v!==undefined&&v!==null).map(v=>engineLabel(kind,v)).filter(Boolean);
+  const names=(set,arr)=>[...set].map(k=>(arr||[])[k]).filter(v=>v!==undefined&&v!==null);
+  const put=(dim,vals)=>{if(vals.length)f[dim]=vals;};
+  put("camera",gear("camera",F.cam,dict.camera)); put("lens",gear("lens",F.lens,dict.lens));
+  put("file_type",names(F.type,dict.file_type)); put("context",names(F.ctx,dict.context));
+  put("subject",names(F.subj,dict.subject)); put("source",names(F.src,dict.source));
+  put("color_label",names(F.lbl,dict.color_label)); put("keyword",names(F.kw,dict.keyword));
+  put("exposure_program",names(F.mode,dict.exposure_mode)); put("picture_style",names(F.style,dict.picture_style));
+  put("rating",[...F.rate].map(String));
+  const yn=set=>[...set].map(v=>v?"true":"false");
+  put("rejected",yn(F.rej)); put("picked",yn(F.pick)); put("edited",yn(F.edit));
+  put("month",[...F.month].map(Number));
+  if(F.year.size) f.year=[...F.year].map(Number);
+  else if(F.period.from!==null||F.period.to!==null){f.year={};if(F.period.from!==null)f.year.from=F.period.from;if(F.period.to!==null)f.year.to=F.period.to;}
+  const rg=a=>a.map(r=>({min:r[0],max:r[1]}));
+  if(F.focal.length) f.focal_length=rg(F.focal); if(F.aperture.length) f.aperture=rg(F.aperture);
+  if(F.iso.length) f.iso=rg(F.iso); if(F.shutter.length) f.shutter_speed=rg(F.shutter);
+  if(F.camExcl.size) q.excluded_cameras=[...F.camExcl].map(c=>engineLabel("camera",c)).filter(Boolean);
+  if(F.camOwned.size) q.owned_cameras=[...F.camOwned].map(c=>engineLabel("camera",c)).filter(Boolean);
+  return q;
+}
+const WEEKDAYS={mon:"lundi",tue:"mardi",wed:"mercredi",thu:"jeudi",fri:"vendredi",sat:"samedi",sun:"dimanche"};
+const MONTHS_LONG=["","janvier","février","mars","avril","mai","juin","juillet","août","septembre","octobre","novembre","décembre"];
+const pc=x=>(x===null||x===undefined)?"-":(x>0&&x<0.001?"< 0,1 %":(x*100).toFixed(x<0.1&&x>0?1:0).replace(".",",")+" %");
+function stV(s,fmt){return (!s||s.value===null||s.value===undefined)?"-":fmt(s.value);}
+function stSub(s){return s?fr(s.known)+" / "+fr(s.total)+" photos":"";}
+function tl(num,lab,sub){return '<div class="tile"><div class="number mono">'+num+'</div><div class="sub">'+lab+(sub?' &middot; '+sub:'')+'</div></div>';}
+function crows(c,labf){return (c&&c.rows||[]).map(r=>({label:labf?labf(r.key):r.key,count:r.count}));}
+function dcard(c,labf){return '<div class="card">'+(c?denom(c.known,c.total):'')+bars(crows(c,labf))+'</div>';}
+function gearTable(g){
+  if(!g||!g.length) return '<p class="muted">aucune donn&eacute;e</p>';
+  return '<table><tr><th></th><th class="n">Prises de vue</th><th class="n">Premi&egrave;re ann&eacute;e</th><th class="n">Derni&egrave;re ann&eacute;e</th></tr>'+
+    g.map(r=>'<tr><td>'+esc(r.key)+'</td><td class="n mono">'+fr(r.shots)+'</td><td class="n mono">'+(r.first_year??"-")+'</td><td class="n mono">'+(r.last_year??"-")+'</td></tr>').join("")+'</table>';
+}
+function focalTable(list,title){
+  if(!list||!list.length) return '<p class="muted">aucune donn&eacute;e</p>';
+  return '<table><tr><th>'+title+'</th><th class="n">Prises</th><th class="n">Connues</th><th class="n">Min</th><th class="n">M&eacute;diane</th><th class="n">Max</th><th>Les plus utilis&eacute;es</th></tr>'+
+    list.map(r=>'<tr><td>'+esc(r.label||r.key||"")+'</td><td class="n mono">'+fr(r.shots)+'</td><td class="n mono">'+fr(r.known)+'</td><td class="n mono">'+(r.lowest??"-")+'</td><td class="n mono">'+(r.median??"-")+'</td><td class="n mono">'+(r.highest??"-")+'</td><td class="mono">'+((r.top||[]).map(t=>typeof t==="object"?t.key:t).join(", "))+'</td></tr>').join("")+'</table>';
+}
+// Chaque observation est un chiffre du moteur ; la phrase est d'ici, et décrit sans qualifier la personne.
+function obsText(o){
+  const s=pc(o.share), e=pc(o.expected);
+  if(o.kind==="aperture") return "L'ouverture la plus utilis&eacute;e est f/"+o.value+" : "+s+" des "+fr(o.shots)+" prises de vue.";
+  if(o.kind==="zoom_ends") return "Avec le "+esc(o.subject)+", "+s+" des prises de vue se font aux deux extr&eacute;mit&eacute;s de sa plage de focales (ce serait "+e+" si l'usage &eacute;tait r&eacute;gulier).";
+  if(o.kind==="season"){const m=o.value, m3=((m+1)%12)+1; return "Les trois mois les plus actifs vont de "+MONTHS_LONG[m]+" &agrave; "+MONTHS_LONG[m3]+" : "+s+" des prises de vue ("+e+" si elles &eacute;taient r&eacute;parties &eacute;galement).";}
+  if(o.kind==="weekend") return s+" des prises de vue datent d'un samedi ou d'un dimanche ("+e+" si elles &eacute;taient r&eacute;parties &eacute;galement).";
+  if(o.kind==="main_camera") return "Le bo&icirc;tier le plus utilis&eacute; est le "+esc(o.subject)+" : "+s+" des prises de vue ; "+fr(o.value)+" bo&icirc;tier(s) d&eacute;passent 5 %.";
+  return esc(o.kind);
+}
+function profileView(p,ctxs){
+  let h='';
+  h+='<p class="note">'+fr(p.photos)+' photos dans la s&eacute;lection, '+fr(p.shots)+' prises de vue (un RAW et son JPEG sont une seule prise de vue). Chaque chiffre dit sur combien de photos il s\'appuie.</p>';
+  h+=sec("Vue d'ensemble",
+    '<div class="grid">'+
+      tl(stV(p.median_focal_length_35,v=>Math.round(v)+" mm"),"Focale m&eacute;diane (&eacute;q. 35 mm)",stSub(p.median_focal_length_35))+
+      tl(stV(p.median_aperture,v=>"f/"+v.toFixed(1)),"Ouverture m&eacute;diane",stSub(p.median_aperture))+
+      tl(stV(p.median_iso,v=>fr(Math.round(v))),"ISO m&eacute;dian",stSub(p.median_iso))+
+      tl(stV(p.median_shutter_speed,fmtShutter),"Vitesse m&eacute;diane",stSub(p.median_shutter_speed))+
+      tl(stV(p.median_exposure_compensation,v=>(v>0?"+":"")+v.toFixed(1)+" IL"),"Correction d'exposition m&eacute;diane",stSub(p.median_exposure_compensation))+
+      tl(stV(p.average_rating,v=>v.toFixed(1).replace(".",",")+" ★"),"Note moyenne",stSub(p.average_rating))+
+      tl(stV(p.edited_rate,pc),"Retouch&eacute;es",stSub(p.edited_rate))+
+      tl(stV(p.developed_rate,pc),"D&eacute;velopp&eacute;es",stSub(p.developed_rate))+
+      tl(stV(p.rejected_rate,pc),"Rejet&eacute;es",stSub(p.rejected_rate))+
+      tl(stV(p.picked_rate,pc),"Retenues",stSub(p.picked_rate))+
+    '</div>',true);
+  if((p.observations||[]).length)
+    h+=sec("Ce que la pratique montre",'<ul>'+p.observations.map(o=>'<li>'+obsText(o)+'</li>').join("")+'</ul>'+
+      '<p class="note">Des chiffres lus dans les m&eacute;tadonn&eacute;es, sans jugement : &agrave; chacun de les interpr&eacute;ter.</p>',true);
+  h+=sec("Technique",
+    '<div class="cols"><div><h3>Focales (&eacute;q. 35 mm)</h3>'+dcard(p.focal_lengths)+'</div><div><h3>Ouvertures</h3>'+dcard(p.apertures)+'</div></div>'+
+    '<div class="cols"><div><h3>Vitesses</h3>'+dcard(p.shutter_speeds)+'</div><div><h3>ISO</h3>'+dcard(p.isos)+'</div></div>'+
+    '<div class="cols"><div><h3>Correction d\'exposition</h3>'+dcard(p.exposure_compensations)+'</div><div><h3>Focales les plus utilis&eacute;es</h3>'+
+      '<div class="card">'+bars((p.top_focal_lengths_35||[]).map(r=>({label:r.key+" mm",count:r.count})))+'</div>'+
+      '<p class="note">'+stV(p.top_focal_share,pc)+' des prises de vue sont faites aux trois focales les plus utilis&eacute;es ; '+fr(p.focal_lengths_used||0)+' focale(s) pèsent au moins 2 %.</p></div></div>',true);
+  h+=sec("Habitudes",
+    '<div class="cols"><div><h3>Mode d\'exposition</h3>'+dcard(p.exposure_program,k=>MODE_FR[k]||k)+'</div>'+
+    '<div><h3>Fixe ou zoom</h3>'+dcard(p.lens_kind,k=>k==="prime"?"focale fixe":(k==="zoom"?"zoom":k))+'</div></div>'+
+    '<div class="cols"><div><h3>Type de fichier</h3>'+dcard(p.file_kind,k=>k==="raw+jpeg"?"RAW + JPEG":k.toUpperCase())+'</div>'+
+    '<div><h3>Style d\'image</h3>'+dcard(p.picture_style)+'</div></div>',false);
+  h+=sec("Rythme",
+    '<div class="cols"><div><h3>Par ann&eacute;e</h3>'+dcard(p.by_year)+'</div><div><h3>Par mois</h3>'+dcard(p.by_month,k=>MONTHS_LONG[+k]||k)+'</div></div>'+
+    '<div class="cols"><div><h3>Par jour de la semaine</h3>'+dcard(p.by_weekday,k=>WEEKDAYS[k]||k)+'</div><div><h3>Par heure</h3>'+dcard(p.by_hour,k=>k+" h")+'</div></div>'+
+    '<p class="note">'+fr(p.active_days||0)+' jours avec au moins une prise de vue ; '+stV(p.shots_per_active_day,v=>fr(Math.round(v)))+' prises de vue par jour actif (m&eacute;diane).</p>',false);
+  h+=sec("Mat&eacute;riel",
+    '<div class="cols"><div><h3>Bo&icirc;tiers</h3>'+gearTable(p.cameras)+'</div><div><h3>Objectifs</h3>'+gearTable(p.lenses)+'</div></div>',false);
+  h+=sec("Focales r&eacute;ellement utilis&eacute;es",
+    '<h3>Par objectif</h3>'+focalTable(p.focal_by_lens,"Objectif")+'<h3>Par bo&icirc;tier</h3>'+focalTable(p.focal_by_camera,"Bo&icirc;tier")+
+    '<p class="note">Focales &eacute;quivalent 35 mm. '+fr(p.focal_computed||0)+' calcul&eacute;es par ExifTool, '+fr(p.focal_estimated||0)+' estim&eacute;es par Sillage.</p>',false);
+  if(p.crop_known)
+    h+=sec("Recadrage",'<p>'+fr(p.crop_known)+' prises de vue ont un recadrage connu (sidecars), dont '+fr(p.cropped||0)+' gardent moins que le cadre entier.</p>'+
+      '<div class="grid">'+tl(stV(p.median_focal_length_35_effective,v=>Math.round(v)+" mm"),"Focale m&eacute;diane, recadrage compt&eacute;",stSub(p.median_focal_length_35_effective))+'</div>',false);
+  if(ctxs&&ctxs.length>1)
+    h+=sec("Par contexte",'<table><tr><th>Contexte</th><th class="n">Prises</th><th class="n">Focale 35</th><th class="n">Ouverture</th><th class="n">ISO</th><th class="n">Retouch&eacute;es</th></tr>'+
+      ctxs.map(c=>{const q=c.profile;return '<tr><td>'+esc(c.context)+'</td><td class="n mono">'+fr(q.shots)+'</td><td class="n mono">'+stV(q.median_focal_length_35,v=>Math.round(v)+" mm")+
+        '</td><td class="n mono">'+stV(q.median_aperture,v=>"f/"+v.toFixed(1))+'</td><td class="n mono">'+stV(q.median_iso,v=>fr(Math.round(v)))+'</td><td class="n mono">'+stV(q.edited_rate,pc)+'</td></tr>';}).join("")+'</table>'+
+      '<p class="note">Les contextes viennent des dossiers qualifi&eacute;s ou des r&egrave;gles de mots-cl&eacute;s ; le moteur ne dit jamais ce qu\'est un contexte.</p>',false);
+  return h;
+}
+const FIELD_FR={taken_at:"date de prise de vue",camera:"bo&icirc;tier",lens:"objectif",focal_length:"focale",aperture:"ouverture",iso:"ISO",shutter_speed_s:"vitesse",
+  latitude:"latitude",longitude:"longitude",rating:"note",rejected:"rejet",edited_any:"retouche",picked:"s&eacute;lection",developed:"d&eacute;veloppement",keywords:"mots-cl&eacute;s",color_labels:"&eacute;tiquettes",source:"logiciel"};
+const GROUP_FR={shooting:"Prise de vue",place:"Lieu",development:"Tri et d&eacute;veloppement"};
+function qualityView(q){
+  let h='<p class="note">Sur combien de photos chaque information est r&eacute;ellement l&agrave; : <b>connue</b>, <b>absente</b> (personne ne l\'a donn&eacute;e) ou <b>illisible</b>. '+
+    'Une note de 0 compte comme &laquo;&nbsp;non not&eacute;&nbsp;&raquo;. &Agrave; lire avant de s\'appuyer sur une statistique.</p>';
+  const groups=["shooting","place","development"];
+  groups.forEach(g=>{
+    const fs=(q.fields||[]).filter(f=>f.group===g), gs=(q.groups||[]).find(x=>x.group===g);
+    if(!fs.length) return;
+    h+=sec(GROUP_FR[g]||g,'<table><tr><th>Information</th><th class="n">Connue</th><th class="n">Absente</th><th class="n">Illisible</th><th style="width:40%">Part connue</th></tr>'+
+      fs.map(f=>'<tr><td>'+(FIELD_FR[f.field]||esc(f.field))+'</td><td class="n mono">'+fr(f.known)+'</td><td class="n mono">'+fr(f.absent)+'</td><td class="n mono">'+fr(f.unusable)+
+        '</td><td><span class="bar"><i style="width:'+Math.round(f.known_rate*100)+'%"></i></span> <span class="mono">'+pc(f.known_rate)+'</span></td></tr>').join("")+'</table>'+
+      (gs?'<p class="note">'+fr(gs.complete)+' photos ont tous ces champs ; '+fr(gs.empty)+' n\'en ont aucun.</p>':''),true);
+  });
+  const k=q.keyword_rules;
+  if(k&&k.active) h+=sec("R&egrave;gles de mots-cl&eacute;s",'<p>'+fr(k.active)+' r&egrave;gle(s) active(s). '+fr(k.with_keywords)+' photos portent des mots-cl&eacute;s ; '+
+    fr(k.unassociated)+' n\'en ont aucun que les r&egrave;gles citent ; '+fr(k.ambiguous)+' en ont de plusieurs r&egrave;gles (la premi&egrave;re l\'emporte).</p>',false);
+  return '<p class="muted">'+fr(q.photos)+' photos dans la s&eacute;lection.</p>'+h;
+}
+// Onglet Profil / Qualité : appel du moteur avec les filtres courants, puis rendu.
+function engineTab(kind){
+  const my=++engSeq;
+  $("#app").innerHTML=filtersPanel()+'<p class="muted">Calcul par le moteur&hellip;</p>'; wire();
+  engineLabels().then(()=>{
+    const q=engineQuery(), miss=ENGMISS.slice();
+    const reqs=kind==="profile"?[{op:"profile",query:q},{op:"profile_by_context",query:q}]:[{op:"quality",query:q}];
+    return Promise.all(reqs.map(engineCached)).then(rs=>[rs,miss]);
+  }).then(([rs,miss])=>{
+    if(my!==engSeq||TAB!==kind) return;
+    const warn=miss.length?'<p class="note">Le moteur ne conna&icirc;t pas ces mat&eacute;riels, ils sont ignor&eacute;s : '+miss.map(esc).join(", ")+'.</p>':'';
+    const body=kind==="profile"?profileView(rs[0],(rs[1]&&rs[1].contexts)||[]):qualityView(rs[0]);
+    $("#app").innerHTML=filtersPanel()+warn+body; wire();
+  }).catch(e=>{
+    if(my!==engSeq||TAB!==kind) return;
+    $("#app").innerHTML=filtersPanel()+'<section class="card"><strong>Le moteur d\'analyse ne r&eacute;pond pas.</strong><p class="muted">'+esc(e.message||e)+
+      '</p><p class="note">Il faut un morfPhoto r&eacute;cent (route /api/v1/analysis).</p></section>';
+  });
+}
+
+// ---- Exploration : calculs du moteur Sillage --------------------------------------
+// La matrice, les médianes et la comparaison de groupes sont calculées par le moteur de morfPhoto
+// (mêmes règles que l'application Sillage : une note à 0 = non notée). Le calcul local reste la
+// base : il s'affiche d'abord, puis le moteur le remplace quand il répond. Il ne remplace rien quand
+// il ne peut pas reproduire le filtre (dossier, lieu, plusieurs postes, matériel inconnu du moteur).
+let OVSEQ=0;
+const ENGDIM={cam:"camera",lens:"lens",type:"file_type",folder:"folder",ctx:"context",subj:"subject",year:"year",month:"month",
+  focal:"focal_length",aperture:"aperture",iso:"iso",shutter:"shutter_speed",rate:"rating",rej:"rejected",pick:"picked",edit:"edited",
+  src:"source",mode:"exposure_program",style:"picture_style"};
+const ENGMEAS={count:"count",medfocal:"median_focal_length",medaperture:"median_aperture",mediso:"median_iso",
+  medshutter:"median_shutter_speed",avgrate:"average_rating",edrate:"edited_rate"};
+function engineCan(F){ return ENG&&SEL.size<=1&&!F.folder.size&&!F.place.size; }
+function engLab(dim,l){
+  if(dim==="cam")return pageLabel("camera",l);
+  if(dim==="lens")return pageLabel("lens",l);
+  if(dim==="month")return MONTHS[+l]||l;
+  if(dim==="rate")return l+" ★";
+  if(dim==="rej")return l==="true"?"rejetée":"non rejetée";
+  if(dim==="pick")return l==="true"?"retenue":"non retenue";
+  if(dim==="edit")return l==="true"?"retouchée":"non retouchée";
+  if(dim==="src")return SRC_FR[l]||l;
+  if(dim==="mode")return MODE_FR[l]||l;
+  return l;
+}
+function engVal(measure,c){
+  if(!c||c.photos===0)return "";
+  if(measure==="count")return fr(c.photos);
+  const v=c.value; if(v===null||v===undefined)return "-";
+  if(measure==="medfocal")return Math.round(v)+"";
+  if(measure==="medaperture")return "f/"+fmtF(v,1);
+  if(measure==="mediso")return fr(Math.round(v));
+  if(measure==="medshutter")return fmtShutter(v);
+  if(measure==="avgrate")return v.toFixed(1)+" ★";
+  if(measure==="edrate")return Math.round(v*100)+" %";
+  return "";
+}
+// Un résumé du moteur -> les mêmes textes que groupMetrics().
+function engMetrics(s){
+  const m=k=>s[k]&&s[k].value!==null&&s[k].value!==undefined?s[k].value:null;
+  const top=(a,n,f)=>(a||[]).slice(0,n).map(f).join(", ")||"-";
+  return {n:s.photos,
+    mf:m("median_focal_length")===null?"-":Math.round(m("median_focal_length"))+" mm",
+    ma:m("median_aperture")===null?"-":"f/"+fmtF(m("median_aperture"),1),
+    mi:m("median_iso")===null?"-":fr(Math.round(m("median_iso"))),
+    ms:m("median_shutter_speed")===null?"-":fmtShutter(m("median_shutter_speed")),
+    tf:top(s.top_focal_lengths,3,x=>x.key), tl:top(s.top_lenses,3,x=>x.key+" ("+x.count+")")};
+}
+// Axe numérique : les tranches de la page (focales regroupées par morfAnalytics, ISO, ouvertures...) sont
+// passées au moteur, pour que les deux calculs découpent pareil.
+function matrixReq(q){
+  const req={op:"matrix",query:q,rows:ENGDIM[MX.row],cols:ENGDIM[MX.col],measure:ENGMEAS[MX.measure]||"count"};
+  [["rows",MX.row],["cols",MX.col]].forEach(([f,d])=>{
+    if(DIMS[d].kind==="range")req[f+"_ranges"]=DIMS[d].ranges().map(r=>({min:r[0],max:r[1],label:r[2]}));});
+  return req;
+}
+function engineDriftOverlay(){
+  if(!ENG||TAB!=="library")return; const my=++OVSEQ;
+  engineLabels().then(()=>{
+    const q=engineQuery(); if(ENGMISS.length||!engineCan(S)||!document.getElementById("eng-drift"))return;
+    return engineCached({op:"drift",query:q}).then(r=>{
+      const el=document.getElementById("eng-drift"); if(my!==OVSEQ||!el)return;
+      const rows=r.years.map(y=>{const rt=y.average_rating.known,edK=y.edited_rate.known,rjK=y.rejected_rate.known;
+        return {y:y.year,n:y.photos,rt,rs:(y.average_rating.value||0)*rt,edK,ed:Math.round((y.edited_rate.value||0)*edK),rjK,rj:Math.round((y.rejected_rate.value||0)*rjK)};});
+      const idxOf=new Map(r.years.map((y,i)=>[y.year,i]));
+      el.innerHTML=driftHtml(rows,()=>keywordTable(r.keywords.map((k,i)=>({label:k.keyword,n:i})),
+        (i,y)=>r.keywords[i].per_year[idxOf.get(y)]||0,y=>r.years[idxOf.get(y)].keyword_known,rows.map(x=>x.y)));
+    });
+  }).catch(()=>{});
+}
+function engineOverlay(){
+  if(!ENG||TAB!=="explore")return;
+  const my=++OVSEQ;
+  engineLabels().then(()=>{
+    if(my!==OVSEQ)return;
+    const q=engineQuery(); if(ENGMISS.length||!engineCan(S))return;
+    const jobs=[];
+    const st=document.getElementById("eng-stat");
+    if(st)jobs.push(engineCached({op:"summary",query:q}).then(r=>{
+      const m=k=>r[k]||{}, t=(num,lab,kn)=>'<div class="tile"><div class="number mono">'+num+'</div><div class="sub">'+lab+' &middot; '+fr(kn)+' conn.</div></div>';
+      const v=k=>m(k).value;
+      if(my!==OVSEQ||!document.getElementById("eng-stat"))return;
+      st.innerHTML='<div class="grid">'+
+        t(v("median_focal_length")==null?"-":Math.round(v("median_focal_length"))+" mm","Focale médiane",m("median_focal_length").known||0)+
+        t(v("median_aperture")==null?"-":"f/"+fmtF(v("median_aperture"),1),"Ouverture médiane",m("median_aperture").known||0)+
+        t(v("median_iso")==null?"-":fr(Math.round(v("median_iso"))),"ISO médian",m("median_iso").known||0)+
+        t(v("median_shutter_speed")==null?"-":fmtShutter(v("median_shutter_speed")),"Vitesse médiane",m("median_shutter_speed").known||0)+'</div>';
+    }));
+    const mx=document.getElementById("eng-mx");
+    if(mx&&MX.row!==MX.col&&ENGDIM[MX.row]&&ENGDIM[MX.col])
+      jobs.push(engineCached(matrixReq(q)).then(r=>{
+        if(my!==OVSEQ||!document.getElementById("eng-mx")||!r.rows.length)return;
+        const ord=(dim,labels)=>{const ix=labels.map((_,i)=>i);
+          if(DIMS[dim].kind==="cat"&&!["year","month","rate"].includes(dim))
+            ix.sort((a,b)=>String(engLab(dim,labels[a])).localeCompare(String(engLab(dim,labels[b]))));
+          return ix;};
+        const ro=ord(MX.row,r.rows).slice(0,40), co=ord(MX.col,r.cols).slice(0,40);
+        let t='<div class="mx"><table><tr><th class="h">'+esc(DIMS[MX.row].label)+' \\ '+esc(DIMS[MX.col].label)+'</th>';
+        for(const c of co)t+='<th class="n">'+esc(engLab(MX.col,r.cols[c]))+'</th>'; t+='</tr>';
+        for(const i of ro){t+='<tr><td class="h">'+esc(engLab(MX.row,r.rows[i]))+'</td>';
+          for(const c of co){const cell=r.cells[i][c];t+='<td class="n">'+(cell.photos?engVal(MX.measure,cell):'·')+'</td>';}
+          t+='</tr>';}
+        t+='</table></div>';
+        if(r.rows.length>40||r.cols.length>40)t+='<p class="note">Affichage limité à 40 lignes/colonnes ; affinez les filtres.</p>';
+        document.getElementById("eng-mx").innerHTML=t+'<p class="note">Calculé par le moteur Sillage.</p>';
+      }));
+    const gr=document.getElementById("eng-grp");
+    if(gr&&GRP.a&&GRP.b&&engineCan(GRP.a)&&engineCan(GRP.b)){
+      const qa=engineQuery(GRP.a), qb=engineQuery(GRP.b);
+      if(!ENGMISS.length)jobs.push(engineCached({op:"compare",query_a:qa,query_b:qb}).then(r=>{
+        if(my!==OVSEQ||!document.getElementById("eng-grp"))return;
+        document.getElementById("eng-grp").innerHTML=grpTable(engMetrics(r.a),engMetrics(r.b))+'<p class="note">Calculé par le moteur Sillage.</p>';
+      }));
+    }
+    const tl=document.getElementById("eng-tl");
+    if(tl)jobs.push(engineCached({op:"timeline",query:q}).then(r=>{
+      if(my!==OVSEQ||!document.getElementById("eng-tl"))return;
+      if(!r.cameras.length||!r.first_year){tl.innerHTML=timelineHtml(null);return;}
+      tl.innerHTML=timelineHtml({y0:r.first_year,y1:r.last_year,rows:r.cameras.map(c=>({name:engLab("cam",c.camera),count:c.shots,
+        years:new Set(c.years),p:(c.first&&c.last)?(c.first+"→"+c.last):""}))});
+    }));
+    if(document.getElementById("map")||document.getElementById("eng-top")){
+      const F=snapFilters(); F.place=new Set(); const sig=mapSig();
+      if(engineCan(F)){const qp=engineQuery(F);
+        jobs.push(engineCached({op:"places",query:qp,step:PLACE_STEP}).then(r=>{
+          if(my!==OVSEQ)return;
+          const cells=new Map(); r.cells.forEach(c=>cells.set(c.lat_index+","+c.lon_index,c.photos));
+          MAPENG={sig,cells}; if(document.getElementById("map"))drawMap();
+          const top=document.getElementById("eng-top");
+          if(top)top.innerHTML=topPlaces([...cells.entries()].map(([k,count])=>({key:k,label:placeLab(k),count}))
+            .sort((a,b)=>b.count-a.count||String(a.label).localeCompare(String(b.label))));
+        }));}
+    }
+    return Promise.all(jobs);
+  }).catch(()=>{});   // le calcul local reste affiché
+}
+
+// Sonde au chargement : les onglets n'apparaissent que si morfPhoto sait répondre.
+function probeEngine(){
+  engineCall({op:"describe"}).then(()=>{ENG=true;},()=>{ENG=false;}).then(()=>{
+    document.querySelectorAll("#tabs .tab.eng").forEach(b=>b.style.display=ENG?"":"none");
+    if(ENG&&D)engineOverlay();});   // les données sont déjà là : le moteur répond après coup
+}
+
 // Badge de version : lit /status (comme la page MeteoHub) pour afficher la version
 // du service courant a cote du titre. Silencieux si /status est indisponible.
 // Onglets Exploration / Configuration : bascule sans recharger les données (le dataset
@@ -1307,6 +1658,7 @@ document.querySelectorAll("#tabs .tab").forEach(b=>{
 
 fetch("/status").then(r=>r.json()).then(s=>{const b=document.getElementById("vb");if(b)b.textContent=s.version?"v"+s.version:"";}).catch(()=>{});
 loadSources();
+probeEngine();
 </script>
 </body></html>)PAGE";
     return QByteArray(kPage);

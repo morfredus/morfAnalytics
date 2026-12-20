@@ -3,6 +3,20 @@
 Le format s'inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 et du [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [0.92.0] - 2026-12-20
+
+### Added
+
+- Photo page: **Profil** and **Qualité** tabs, computed by the Sillage engine inside morfPhoto (nothing is calculated in the page). Profile: medians, development rates, what the practice shows (aperture, zoom ends, season, weekend, main camera), technique, habits, rhythm by year, month, weekday and hour, equipment, focal lengths really used, crop, and the same figures per context. Quality: for each field, how many photos have it known, absent or unusable. Both follow the page filters; a camera or lens the engine does not know under that name is listed instead of silently emptying the result. The tabs only show when morfPhoto answers `POST /api/v1/analysis` (morfPhoto 0.28.0).
+- Exploration page: the median tiles, the analytical matrix and the comparison of filter groups are now computed by the Sillage engine (same filters, same buckets as the page). The local calculation is shown first and stays the fallback: it is used when the engine cannot reproduce the filters (folder, place, several machines ticked, a camera the engine does not know). Checked cell by cell against the local calculation on 26 253 photos: about 3 500 matrix cells and two group comparisons, no difference.
+- Exploration page: the camera chronology, the map (cells and most photographed places, at the three cell sizes) and, on the Tri et retouche tab, the drift by year (average rating, share edited and rejected, keywords) are also calculated by the engine, with the same local fallback. Checked against the local calculation on 26 253 photos: map 38, 140 and 326 cells with no difference, 17 years of drift and the keyword table identical, the chronology identical except for the order of cameras with the same number of photos.
+- `POST /photo/analysis` relays a request of the engine's contract to the chosen morfPhoto (`?source=<url>`, else the configured source).
+
+### Changed
+
+- A rating of 0 means "not rated" everywhere on the Photo page, as in Sillage: it counts as unknown, never as zero stars (average, rates, distributions, filters).
+- A focal length, an aperture, a shutter speed or an ISO of 0 or less is an unusable value, not a measure (same rule as the engine). Before, a 0 pulled the medians down: a month of 2019 gave a median focal length of 14 mm instead of 15 mm.
+
 ## [0.91.1] - 2026-12-16
 
 ### Fixed
