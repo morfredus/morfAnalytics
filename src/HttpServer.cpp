@@ -756,19 +756,21 @@ void HttpServer::handleRequest(QTcpSocket* sock, const QByteArray& method,
         // ces photothèques. Rétro-compat : ?source=<un> (handoff PhotoHub), sinon la
         // source périodique configurée.
         QString source, sourcesCsv;
+        bool light = false;
         const int qm = rawPath.indexOf('?');
         if (qm >= 0) {
             const QUrlQuery q(QString::fromUtf8(rawPath.mid(qm + 1)));
             source = q.queryItemValue(QStringLiteral("source"), QUrl::FullyDecoded);
             sourcesCsv = q.queryItemValue(QStringLiteral("sources"), QUrl::FullyDecoded);
+            light = q.queryItemValue(QStringLiteral("light")) == QLatin1String("1");
         }
         if (module && !sourcesCsv.isEmpty()) {
             QStringList list = sourcesCsv.split(QLatin1Char(','), Qt::SkipEmptyParts);
             for (QString& s : list) s = s.trimmed();
             list.removeAll(QString());
             out = toJson(module->fetchMerged(list));
-        } else if (module && !source.isEmpty()) {
-            out = toJson(module->fetchNow(source));
+        } else if (module && (!source.isEmpty() || light)) {
+            out = toJson(module->fetchNow(source, light));
         } else {
             out = toJson(module ? module->snapshot()
                                 : QJsonObject{{"reachable", false},

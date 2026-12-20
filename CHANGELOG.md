@@ -3,6 +3,15 @@
 Le format s'inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 et du [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [0.93.0] - 2026-12-20
+
+### Changed
+
+- Photo page, **engine mode**: when one machine is selected and morfPhoto answers `POST /api/v1/analysis` (morfPhoto 0.29.0), the page no longer downloads the full dataset (4 MB and about 4 s for 26 000 photos). It receives the names only (cameras, lenses, contexts, keywords... about 5 KB, `GET /photo/data?light=1`) and every block of the Exploration and Tri et retouche tabs is computed by the Sillage engine with the current filters: overview, medians, bars by category and by range, top focal lengths, matrix, quick comparison, group comparison, camera chronology, map, drift, tables by year, camera, lens, context, subject and keyword. Filters, saved views, chips and clicks work as before (the page keeps its filter state, the engine receives it by label).
+- Engine mode also handles the folder and place filters, which used to force the local calculation.
+- The full-dataset path stays as the fallback and for several machines merged together, an older morfPhoto, or an engine that does not answer.
+- Checked on 26 253 photos against the full-dataset calculation, same page text in both modes on the Exploration and Tri et retouche tabs (including a year filter, the comparisons and the drift): the only differences are the count of distinct focal lengths (275 against 279, the engine rounds to a thousandth of a millimetre) and the folder prefix added by the merge of machines.
+
 ## [0.92.0] - 2026-12-20
 
 ### Added

@@ -78,7 +78,9 @@ public:
     // même forme que snapshot(). Fetch synchrone borné (boucle d'événements imbriquée
     // avec délai maximal) : la page ne pilote alors pas la source périodique du module,
     // elle analyse la photothèque désignée. Vide/injoignable => reachable=false.
-    QJsonObject fetchNow(const QString& sourceUrl) const;
+    // `light` : seulement les noms (boitiers, objectifs...), sans les colonnes. La page qui calcule par le
+    // moteur d'analyse de morfPhoto n'a pas besoin du jeu complet (plusieurs Mo).
+    QJsonObject fetchNow(const QString& sourceUrl, bool light = false) const;
     // Source configuree (celle du cycle periodique).
     QString sourceUrl() const { return m_sourceUrl; }
     // Relaie une requete du moteur d'analyse (Sillage, embarque dans morfPhoto) : POST

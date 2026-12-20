@@ -623,7 +623,10 @@ void PhotoAnalyticsModule::attachPractice(QJsonObject& snap) const {
     snap[QStringLiteral("exclude_cameras")] = excl;
 }
 
-QJsonObject PhotoAnalyticsModule::fetchNow(const QString& sourceUrl) const {
+QJsonObject PhotoAnalyticsModule::fetchNow(const QString& requested, bool light) const {
+    // Mode leger sans source nommee : la source configuree du module.
+    const QString sourceUrl = requested.isEmpty() ? m_sourceUrl : requested;
+    const QString& url = sourceUrl;
     // Interprétation identique quelle que soit la source (regroupement de focales,
     // périmètre de pratique) : la page les réutilise telles quelles.
     QJsonArray buckets;
@@ -640,13 +643,16 @@ QJsonObject PhotoAnalyticsModule::fetchNow(const QString& sourceUrl) const {
     };
     bool ok = false;
     QString err;
-    const QJsonObject ds = fetchDatasetSync(sourceUrl, &ok, &err);
+    const QJsonObject ds = light
+        ? fetchJsonSync(url, QStringLiteral("/api/v1/photos/dataset?with=library,dictionaries"), 15000, &ok, &err)
+        : fetchDatasetSync(sourceUrl, &ok, &err);
     if (!ok) {
         snap["last_error"] = err;
         attachPractice(snap);
         return snap;
     }
     snap["dataset"]    = ds;
+    snap["light"]      = light;
     snap["reachable"]  = true;
     snap["fetched_at"] = nowIso();
     attachPractice(snap);

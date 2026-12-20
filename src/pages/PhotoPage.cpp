@@ -237,6 +237,8 @@ const S=emptyFilters();
 const MX={row:"cam",col:"focal",measure:"count"};   // matrice analytique
 const GRP={a:null,b:null};                           // comparaison par groupes
 let D=null;
+let LIGHT=false;   // mode moteur : la page ne reçoit que les noms, jamais le jeu de données complet
+let ENGP=null;      // promesse de la sonde du moteur (reload() l'attend pour choisir le mode)
 
 // ---- Modèle de DIMENSIONS (moteur commun à toutes les vues) ------------------
 let DIMS={};
@@ -387,13 +389,23 @@ function loadSources(){
 // synchrone côté service, donc les réponses peuvent revenir dans le désordre. On ne rend
 // QUE la réponse de la dernière requête émise (les périmées sont ignorées).
 let reqSeq=0;
-function reload(){
-  // Requête pilotée par les postes cochés ; à défaut, on retombe sur ?source= (handoff)
-  // ou la source périodique configurée (location.search éventuellement vide).
-  const qs = SEL.size ? ("?sources="+sourcesParam()) : location.search;
+function reload(force){
+  // Mode moteur (une seule photothèque, morfPhoto sait calculer) : on ne rapatrie que les noms ;
+  // chaque bloc est ensuite calculé par le moteur avec les filtres courants. Sinon (plusieurs
+  // postes fusionnés, morfPhoto ancien) : le jeu de données complet, calculé ici comme avant.
   const my=++reqSeq;
   $("#app").innerHTML='<p class="muted">Chargement des donn&eacute;es&hellip;</p>';
-  fetch("/photo/data"+qs).then(r=>r.json()).then(snap=>{ if(my===reqSeq)init(snap); }).catch(e=>{
+  (ENGP||Promise.resolve()).then(()=>{
+    if(my!==reqSeq)return;
+    const light=!force&&ENG===true&&SEL.size<=1;
+    let qs=SEL.size?("?sources="+sourcesParam()):location.search;
+    if(light){qs=SEL.size?("?source="+encodeURIComponent([...SEL][0])):location.search; qs+=(qs?"&":"?")+"light=1";}
+    return fetch("/photo/data"+qs).then(r=>r.json()).then(snap=>{
+      if(my!==reqSeq)return;
+      if(light&&!(snap&&snap.reachable))return reload(true);   // morfPhoto sans export léger : jeu complet
+      init(snap);
+    });
+  }).catch(e=>{
     if(my!==reqSeq)return;
     $("#app").innerHTML='<section class="card"><strong>Donn&eacute;es indisponibles.</strong>'+
       '<p class="muted">'+esc(e)+'</p></section>';
@@ -409,7 +421,23 @@ function init(snap){
     updateSrcInfo(snap||{});
     return;
   }
-  D=decode(snap); computePlaces(); buildDims();
+  LIGHT=!!snap.light;
+  D=decode(snap); buildDims();
+  if(!LIGHT){computePlaces(); start(snap); return;}
+  // Mode moteur : ce que le jeu de données disait de sa forme (bibliothèque, position, mode d'exposition)
+  // vient du moteur. Sans réponse, retour au jeu complet.
+  const my=reqSeq;
+  engineLabels().then(()=>Promise.all([engineCall({op:"count"}),engineCall({op:"places",query:{},step:1})])).then(([c,p])=>{
+    if(my!==reqSeq)return;
+    const k=c.known||{};
+    D.n=c.total;
+    D.lib=(k.rating||0)+(k.edited||0)+(k.source||0)+(k.rejected||0)>0;
+    D.hasMode=(k.exposure_program||0)>0;
+    D.gps=(p.located||0)>0;
+    start(snap);
+  }).catch(()=>{if(my===reqSeq){LIGHT=false;reload(true);}});
+}
+function start(snap){
   // L'onglet « Tri et retouche » n'existe que si au moins un morfPhoto fournit la
   // bibliotheque ; sinon un filtre ou un onglet vide laisserait croire a « aucune note ».
   $("#tablib").style.display=D.lib?"":"none";
@@ -436,7 +464,7 @@ function decode(snap){
     if(typeof t==="string"&&t.length>=7){years[i]=+t.slice(0,4);months[i]=+t.slice(5,7);}
     else{years[i]=null;months[i]=null;}
   }
-  return {n,cols,dict,years,months,lib:Array.isArray(cols.rating),gps:Array.isArray(cols.latitude),
+  return {n,cols,dict,years,months,hasMode:!!cols.exposure_mode,lib:Array.isArray(cols.rating),gps:Array.isArray(cols.latitude),
           buckets:snap.focal_buckets||[], folders:ds.folders||{},
           configExcl:snap.exclude_cameras||[],
           ownedCameras:snap.owned_cameras||[],
@@ -529,11 +557,13 @@ function chip(label,cls,onClear){const id="c"+(chip._n=(chip._n||0)+1);chip._h=c
 
 // Sections génériques (même moteur, mêmes interactions partout).
 function catCard(dim,extra){
+  if(LIGHT)return lcard("cat",dim,extra);
   const idx=filtered(), a=countCat(idx,dim);
   return '<div class="card">'+denom(a.known,idx.length)+
     bars(a.rows,{filterKey:dim,isOn:r=>S[dim].has(r.key)})+(extra||'')+'</div>';
 }
 function rangeCard(dim){
+  if(LIGHT)return lcard("rng",dim);
   const idx=filtered(), a=histoRows(idx,dim);
   return '<div class="card">'+denom(a.known,idx.length)+
     bars(a.rows,{filterKey:dim,isOn:r=>rangeOn(S[dim],r.k)})+'</div>';
@@ -625,6 +655,7 @@ function filtersPanel(){
 
 // ---- Indicateurs -------------------------------------------------------------
 function tiles(idx){
+  if(LIGHT)return '<div id="eng-tiles"><p class="muted">calcul en cours&hellip;</p></div>';
   const c=D.cols; let minT=null,maxT=null,exifUsable=0,incomplete=0;
   const cams=new Set(),lenses=new Set(),focals=new Set();
   for(const i of idx){
@@ -643,6 +674,7 @@ function tiles(idx){
     t(fr(exifUsable),"EXIF exploitable")+t(fr(incomplete),"Métadonnées incomplètes")+'</div>';
 }
 function statTiles(idx){
+  if(LIGHT)return "";   // rempli par le moteur (#eng-stat)
   const f=values(idx,"focal_length"),a=values(idx,"aperture"),s=values(idx,"iso"),sh=values(idx,"shutter_speed_s");
   const t=(num,lab,kn)=>'<div class="tile"><div class="number mono">'+num+'</div><div class="sub">'+lab+' &middot; '+fr(kn)+' conn.</div></div>';
   return '<div class="grid">'+
@@ -652,6 +684,7 @@ function statTiles(idx){
     t(sh.length?fmtShutter(median(sh)):"-","Vitesse médiane",sh.length)+'</div>';
 }
 function cameraTimeline(idx){
+  if(LIGHT)return '<p class="muted">calcul en cours&hellip;</p>';
   const c=D.cols; let y0=Infinity,y1=-Infinity; const per=new Map();
   for(const i of idx){const k=c.camera[i]; if(k===null)continue; const y=D.years[i];
     let e=per.get(k); if(!e){e={count:0,years:new Set(),min:null,max:null};per.set(k,e);}
@@ -707,13 +740,14 @@ function measureVal(idx,measure){
   return "";
 }
 function matrixBlock(){
-  const mxd=MX_DIMS.filter(d=>(D.lib||!LIB_MX.includes(d))&&(D.cols.exposure_mode||(d!=="mode"&&d!=="style")));
+  const mxd=MX_DIMS.filter(d=>(D.lib||!LIB_MX.includes(d))&&(D.hasMode||(d!=="mode"&&d!=="style")));
   const opts=(cur)=>mxd.map(d=>'<option value="'+d+'"'+(cur===d?" selected":"")+'>'+DIMS[d].label+'</option>').join("");
   const mopts=Object.keys(MEASURES).filter(k=>MEASURES[k]&&(D.lib||!LIB_MEASURES.includes(k))).map(k=>'<option value="'+k+'"'+(MX.measure===k?" selected":"")+'>'+MEASURES[k]+'</option>').join("");
   let h='<div class="controls"><label class="muted">Lignes</label><select id="mxrow">'+opts(MX.row)+'</select>'+
     '<label class="muted">Colonnes</label><select id="mxcol">'+opts(MX.col)+'</select>'+
     '<label class="muted">Mesure</label><select id="mxmea">'+mopts+'</select></div>';
   if(MX.row===MX.col){h+='<p class="note">Choisir deux dimensions différentes.</p>';return h;}
+  if(LIGHT)return h+'<div id="eng-mx"><p class="muted">calcul en cours&hellip;</p></div>';
   const idx=filtered();
   const rowSet=new Set(),colSet=new Set(),cell=new Map();
   for(const i of idx){
@@ -779,19 +813,21 @@ function libCompareRows(iA,iB){
     r("Mots-clés les plus utilisés",top(iA,"kw"),top(iB,"kw"))+
     r("Logiciels",top(iA,"src"),top(iB,"src"));
 }
-function grpTable(A,B){
+function grpTable(A,B,lib){
   const r=(lab,x,y)=>'<tr><td class="muted">'+lab+'</td><td>'+x+'</td><td>'+y+'</td></tr>';
   return '<table><tr><th></th><th class="A">Groupe A</th><th class="B">Groupe B</th></tr>'+
     r("Photos",fr(A.n),fr(B.n))+r("Focale médiane",A.mf,B.mf)+r("Ouverture médiane",A.ma,B.ma)+
     r("ISO médian",A.mi,B.mi)+r("Vitesse médiane",A.ms,B.ms)+r("Top focales",A.tf,B.tf)+
-    r("Objectifs les plus utilisés",A.tl,B.tl)+libCompareRows(filteredWith(GRP.a),filteredWith(GRP.b))+'</table>';
+    r("Objectifs les plus utilisés",A.tl,B.tl)+(lib!==undefined?lib:libCompareRows(filteredWith(GRP.a),filteredWith(GRP.b)))+'</table>';
 }
 function groupsBlock(){
   let h='<div class="controls"><button class="btn" id="capA">capturer les filtres → Groupe A</button>'+
     '<button class="btn" id="capB">→ Groupe B</button><button class="btn" id="capClr">vider</button></div>';
   h+='<div class="cmp"><p class="note"><span class="A">■</span> A&nbsp;: '+(GRP.a?esc(describeFilters(GRP.a)):"<span class='muted'>non défini</span>")+
      '<br><span class="B">■</span> B&nbsp;: '+(GRP.b?esc(describeFilters(GRP.b)):"<span class='muted'>non défini</span>")+'</p></div>';
-  if(GRP.a&&GRP.b){
+  if(GRP.a&&GRP.b&&LIGHT){
+    h+='<div id="eng-grp"><p class="muted">calcul en cours&hellip;</p></div>';
+  } else if(GRP.a&&GRP.b){
     const A=groupMetrics(GRP.a),B=groupMetrics(GRP.b);
     const r=(lab,x,y)=>'<tr><td class="muted">'+lab+'</td><td>'+x+'</td><td>'+y+'</td></tr>';
     h+='<div id="eng-grp">'+grpTable(A,B)+'</div>';
@@ -800,11 +836,15 @@ function groupsBlock(){
 }
 
 // ---- Comparaison rapide (une dimension, A vs B) ------------------------------
+function quickDims(){
+  return [["year","année"],["cam","boîtier"],["lens","objectif"],["ctx","contexte"],["subj","sujet"]]
+    .concat(D.lib?[["src","logiciel"],["edit","retouche"],["rate","note"]]:[]);
+}
 function quickCompare(idx){
   // Années, matériel, contexte et sujet photographiques ; avec la bibliothèque, aussi le logiciel,
   // l'état de retouche et la note (« mes photos à 5 étoiles contre celles à 3 »).
-  const dims=[["year","année"],["cam","boîtier"],["lens","objectif"],["ctx","contexte"],["subj","sujet"]]
-    .concat(D.lib?[["src","logiciel"],["edit","retouche"],["rate","note"]]:[]);
+  if(LIGHT)return '<div id="eng-qc"><p class="muted">calcul en cours&hellip;</p></div>';
+  const dims=quickDims();
   const valuesFor=dim=>{const set=new Map();
     for(const i of idx){let v=null,lab=null;
       if(dim==="year"){v=D.years[i];lab=v;}else{v=DIMS[dim].key(i);lab=v===null?null:DIMS[dim].lab(v);}
@@ -937,9 +977,9 @@ function render(){
   // Mémoriser l'état des sections encore présentes avant de reconstruire #app.
   document.querySelectorAll("#app details.sec").forEach(d=>{SEC_OPEN[d.getAttribute("data-sec")]=d.open;});
   if(TAB==="config"){ $("#app").innerHTML=configPanel(); wireConfig(); return; }
-  if(TAB==="library"&&D.lib){ $("#app").innerHTML=libraryPanel(); wire(); engineDriftOverlay(); return; }
+  if(TAB==="library"&&D.lib){ $("#app").innerHTML=libraryPanel(); wire(); engineOverlay(); return; }
   if(TAB==="profile"||TAB==="quality"){ engineTab(TAB); return; }
-  const idx=filtered();
+  const idx=LIGHT?null:filtered();
   let h="";
   h+=filtersPanel();
 
@@ -965,7 +1005,7 @@ function render(){
   h+=sec("Avec quoi - matériel",
       '<div class="cols"><div><h3>Boîtiers</h3>'+catCard("cam")+'</div>'+
       '<div><h3>Objectifs</h3>'+catCard("lens",
-        (S.lens.size?'<p class="note">Boîtiers associés&nbsp;: '+esc(countCat(idx,"cam").rows.map(r=>r.label+" ("+r.count+")").join(", ")||"-")+'</p>':''))+'</div></div>'+
+        (S.lens.size?(LIGHT?'<p class="note" id="eng-lcam"></p>':'<p class="note">Boîtiers associés&nbsp;: '+esc(countCat(idx,"cam").rows.map(r=>r.label+" ("+r.count+")").join(", ")||"-")+'</p>'):''))+'</div></div>'+
       '<h3>Boîtiers - chronologie</h3><div class="card" id="eng-tl">'+cameraTimeline(idx)+'</div>', true);
 
   if(D.gps)h+=sec("Où - lieux",mapPanel(),false);
@@ -973,13 +1013,13 @@ function render(){
   h+=sec("Réglages - focales, ISO, ouvertures, vitesses",
       '<div class="cols"><div><h3>Focales usuelles</h3>'+rangeCard("focal")+'</div>'+
       '<div><h3>Focales - détail (top)</h3><div class="card">'+
-        bars(topFocals(idx,12),{filterKey:"focal",isOn:r=>rangeOn(S.focal,r.k)})+
+        (LIGHT?'<div id="eng-tf"><p class="muted">calcul en cours&hellip;</p></div>':bars(topFocals(idx,12),{filterKey:"focal",isOn:r=>rangeOn(S.focal,r.k)}))+
         '<p class="note">Focales exactes (au mm) les plus fréquentes.</p></div></div></div>'+
       '<div class="cols"><div><h3>Sensibilité ISO</h3>'+rangeCard("iso")+'</div>'+
       '<div><h3>Ouvertures</h3>'+rangeCard("aperture")+'</div></div>'+
       '<div class="cols"><div><h3>Vitesses d\'obturation</h3>'+rangeCard("shutter")+'</div>'+
       '<div><h3>Type de fichier</h3>'+catCard("type")+'</div></div>'+
-      (D.cols.exposure_mode?'<div class="cols"><div><h3>Mode d\'exposition</h3>'+catCard("mode")+'</div>'+
+      (D.hasMode?'<div class="cols"><div><h3>Mode d\'exposition</h3>'+catCard("mode")+'</div>'+
         '<div><h3>Style d\'image</h3>'+catCard("style")+'</div></div>':''), false);
 
   h+=sec("Analyses croisées",
@@ -1016,7 +1056,7 @@ function computePlaces(){
 }
 // Photos du périmètre SANS le filtre de lieu : les autres cases restent visibles pour en choisir plusieurs.
 function mapIdx(){const F=snapFilters();F.place=new Set();return filteredWith(F);}
-function mapCells(idx){if(MAPENG&&MAPENG.sig===mapSig())return MAPENG.cells;const m=new Map();for(const i of idx){const k=D.placeKeys?D.placeKeys[i]:null;if(k===null||k===undefined)continue;m.set(k,(m.get(k)||0)+1);}return m;}
+function mapCells(idx){if(LIGHT)return (MAPENG&&MAPENG.sig===mapSig())?MAPENG.cells:new Map();if(MAPENG&&MAPENG.sig===mapSig())return MAPENG.cells;const m=new Map();for(const i of idx){const k=D.placeKeys?D.placeKeys[i]:null;if(k===null||k===undefined)continue;m.set(k,(m.get(k)||0)+1);}return m;}
 let MAPST=null, MAPENG=null;   // MAPENG : cases calculées par le moteur pour la requête courante
 function mapSig(){const F=snapFilters();F.place=new Set();return JSON.stringify([PLACE_STEP,engineQuery(F)]);}
 // Contours des pays (Natural Earth 1:110m, embarqués dans le service) : le fond de la carte, sans aucun
@@ -1045,6 +1085,18 @@ function drawOutline(ctx,X,Y,W,H,pad,lat0,lat1,lon0,lon1,color){
 }
 function topPlaces(rows){return bars(rows.slice(0,12),{filterKey:"place",isOn:r=>S.place.has(r.key)});}
 function mapPanel(){
+  if(LIGHT){
+    const steps=[[1,"1° (≈ 110 km)"],[0.1,"0,1° (≈ 11 km)"],[0.01,"0,01° (≈ 1 km)"]];
+    const sel=steps.map(s=>'<option value="'+s[0]+'"'+(s[0]===PLACE_STEP?" selected":"")+'>'+s[1]+'</option>').join("");
+    return '<div class="controls"><label class="muted">Taille des cases</label><select id="mapstep">'+sel+'</select>'+
+      (S.place.size?'<button class="btn" id="mapclr">effacer le lieu</button>':'')+'</div>'+
+      '<div id="eng-mden"></div><canvas id="map" width="900" height="380" style="display:none"></canvas>'+
+      '<p class="muted" id="eng-mnone" style="display:none">aucune photo géolocalisée dans ce périmètre</p>'+
+      '<div class="note" id="mapinfo">Un clic sur une case filtre toute la page sur ce lieu ; plusieurs cases se cumulent.</div>'+
+      '<h3>Lieux les plus photographiés</h3><div class="card" id="eng-top"><p class="muted">calcul en cours&hellip;</p></div>'+
+      '<p class="note">Carte de chaleur avec un fond de contours de pays embarqué (grossier : il situe, il ne cadastre pas) : aucune image n\'est chargée depuis l\'extérieur. '+
+      'La position vient du fichier (EXIF) ou, à défaut, d\'un sidecar. Une case est désignée par son coin sud-ouest.</p>';
+  }
   const idx=mapIdx(), cells=mapCells(idx); let located=0; cells.forEach(v=>{located+=v;});
   const steps=[[1,"1° (≈ 110 km)"],[0.1,"0,1° (≈ 11 km)"],[0.01,"0,01° (≈ 1 km)"]];
   const sel=steps.map(s=>'<option value="'+s[0]+'"'+(s[0]===PLACE_STEP?" selected":"")+'>'+s[1]+'</option>').join("");
@@ -1059,8 +1111,8 @@ function mapPanel(){
     'La position vient du fichier (EXIF) ou, à défaut, d\'un sidecar. Une case est désignée par son coin sud-ouest.</p>';
 }
 function drawMap(){
-  const cv=document.getElementById("map"); if(!cv||!D.placeKeys)return;
-  const cells=mapCells(mapIdx()); if(!cells.size)return;
+  const cv=document.getElementById("map"); if(!cv||!(D.placeKeys||LIGHT))return;
+  const cells=mapCells(LIGHT?null:mapIdx()); if(!cells.size)return;
   const cs=getComputedStyle(document.body), col=(n,f)=>(cs.getPropertyValue(n).trim()||f);
   const ctx=cv.getContext("2d"), W=cv.width, H=cv.height; ctx.clearRect(0,0,W,H);
   let a0=1e9,a1=-1e9,b0=1e9,b1=-1e9,max=0;
@@ -1101,7 +1153,7 @@ function wireMap(){
       if(i)i.textContent=k?(placeLab(k)+" : "+fr(MAPST.cells.get(k))+" photo(s)"):"Un clic sur une case filtre toute la page sur ce lieu ; plusieurs cases se cumulent.";});
     cv.addEventListener("click",ev=>{const k=mapCellAt(ev); if(k===null)return; if(S.place.has(k))S.place.delete(k);else S.place.add(k); render();});
   }
-  on("mapstep","change",e=>{PLACE_STEP=+e.target.value;S.place.clear();computePlaces();render();});
+  on("mapstep","change",e=>{PLACE_STEP=+e.target.value;S.place.clear();if(!LIGHT)computePlaces();render();});
   on("mapclr","click",()=>{S.place.clear();render();});
 }
 
@@ -1154,7 +1206,7 @@ function keywordTable(top,perFn,knownFn,years){
     h+='</tr>';}
   return h+'</table><p class="note">Part des photos de l\'année portant le mot-clé, parmi celles dont les mots-clés sont connus.</p>';
 }
-function driftPanel(idx){return '<div id="eng-drift">'+driftHtml(yearStats(idx),()=>keywordDrift(idx,yearStats(idx).map(r=>r.y)))+'</div>';}
+function driftPanel(idx){if(LIGHT)return '<div id="eng-drift"><p class="muted">calcul en cours&hellip;</p></div>';return '<div id="eng-drift">'+driftHtml(yearStats(idx),()=>keywordDrift(idx,yearStats(idx).map(r=>r.y)))+'</div>';}
 function driftHtml(rows,kwHtml){
   if(rows.length<2)return '<p class="muted">Au moins deux années datées sont nécessaires pour une dérive.</p>';
   const avg=r=>r.rt?r.rs/r.rt:null, pc=(a,b)=>b?a*100/b:null, B="#5a9bff", O="#e0a030", G="#4cc38a";
@@ -1188,6 +1240,7 @@ function libStats(idx){
   return {n:idx.length,rated,avg:rated?sum/rated:null,rej,rejK,ed,edK,lib,kwN,kwK,pick,pickK};
 }
 function libTiles(idx){
+  if(LIGHT)return '<div id="eng-libtiles"><p class="muted">calcul en cours&hellip;</p></div>';
   const s=libStats(idx);
   const t=(num,lab,sub)=>'<div class="tile"><div class="number mono">'+num+'</div><div class="sub">'+lab+(sub?' &middot; '+sub:'')+'</div></div>';
   return '<div class="grid">'+
@@ -1205,6 +1258,8 @@ function libTiles(idx){
 // sont cliquables : elles posent le même filtre que les barres de l'onglet Exploration.
 function libTable(idx,dim,title,opts){
   opts=opts||{};
+  if(LIGHT)return '<div data-eng="lt" data-dim="'+dim+'" data-title="'+esc(title)+'" data-limit="'+(opts.limit||15)+'"'+(opts.byKey?' data-bykey="1"':'')+
+    '><p class="muted">calcul en cours&hellip;</p></div>';
   const D_=DIMS[dim], c=D.cols, ea=c.edited_any||[], ra=c.rating||[], m=new Map();
   for(const i of idx){
     let keys;
@@ -1231,7 +1286,7 @@ function libTable(idx,dim,title,opts){
 }
 function libraryPanel(){
   document.querySelectorAll("#app details.sec").forEach(d=>{SEC_OPEN[d.getAttribute("data-sec")]=d.open;});
-  const idx=filtered();
+  const idx=LIGHT?null:filtered();
   let h=filtersPanel();
   h+=sec("Vue d'ensemble",libTiles(idx),true);
   h+=sec("Notes, rejets, étiquettes",
@@ -1272,15 +1327,18 @@ function toggleFilter(field,val){
   if(DIMS[field].kind==="cat"){if(S[field].has(val))S[field].delete(val);else S[field].add(val);}
   else{rangeOn(S[field],val)?rmRange(S[field],val):S[field].push(val);}
 }
-function on(id,ev,fn){const el=$("#"+id);if(el)el.addEventListener(ev,fn);}
-function wire(){
-  document.querySelectorAll("[data-f]").forEach(el=>{
+function wireRows(root){
+  root.querySelectorAll("[data-f]").forEach(el=>{
     el.addEventListener("click",e=>{if(e.target.classList.contains("ex"))return;
       toggleFilter(el.getAttribute("data-f"),JSON.parse(el.getAttribute("data-k")));render();});});
+}
+function on(id,ev,fn){const el=$("#"+id);if(el)el.addEventListener(ev,fn);}
+function wire(){
+  wireRows(document);
   document.querySelectorAll("[data-chip]").forEach(el=>{
     el.addEventListener("click",()=>{const fn=chip._h[el.getAttribute("data-chip")];if(fn)fn();render();});});
   on("resetf","click",()=>{const ex=S.camExcl;const f=emptyFilters();f.camExcl=ex;Object.assign(S,f);render();});
-  on("reload","click",reload);
+  on("reload","click",()=>reload());
   // Presets contexte/sujet (raccourcis de filtres).
   document.querySelectorAll(".preset").forEach(el=>el.addEventListener("click",
     ()=>applyPreset(el.getAttribute("data-pctx"),el.getAttribute("data-psubj"))));
@@ -1364,6 +1422,8 @@ function engineQuery(F){
   const gear=(kind,set,arr)=>[...set].map(k=>(arr||[])[k]).filter(v=>v!==undefined&&v!==null).map(v=>engineLabel(kind,v)).filter(Boolean);
   const names=(set,arr)=>[...set].map(k=>(arr||[])[k]).filter(v=>v!==undefined&&v!==null);
   const put=(dim,vals)=>{if(vals.length)f[dim]=vals;};
+  put("folder",[...F.folder].map(k=>(D.folders||{})[k]).filter(v=>v!==undefined&&v!==null));
+  if(F.place.size)f.place={step:PLACE_STEP,cells:[...F.place].map(k=>String(k).split(",").map(Number))};
   put("camera",gear("camera",F.cam,dict.camera)); put("lens",gear("lens",F.lens,dict.lens));
   put("file_type",names(F.type,dict.file_type)); put("context",names(F.ctx,dict.context));
   put("subject",names(F.subj,dict.subject)); put("source",names(F.src,dict.source));
@@ -1507,10 +1567,10 @@ function engineTab(kind){
 let OVSEQ=0;
 const ENGDIM={cam:"camera",lens:"lens",type:"file_type",folder:"folder",ctx:"context",subj:"subject",year:"year",month:"month",
   focal:"focal_length",aperture:"aperture",iso:"iso",shutter:"shutter_speed",rate:"rating",rej:"rejected",pick:"picked",edit:"edited",
-  src:"source",mode:"exposure_program",style:"picture_style"};
+  src:"source",mode:"exposure_program",style:"picture_style",lbl:"color_label",kw:"keyword"};
 const ENGMEAS={count:"count",medfocal:"median_focal_length",medaperture:"median_aperture",mediso:"median_iso",
   medshutter:"median_shutter_speed",avgrate:"average_rating",edrate:"edited_rate"};
-function engineCan(F){ return ENG&&SEL.size<=1&&!F.folder.size&&!F.place.size; }
+function engineCan(F){ return ENG&&SEL.size<=1&&(LIGHT||(!F.folder.size&&!F.place.size)); }
 function engLab(dim,l){
   if(dim==="cam")return pageLabel("camera",l);
   if(dim==="lens")return pageLabel("lens",l);
@@ -1520,6 +1580,7 @@ function engLab(dim,l){
   if(dim==="pick")return l==="true"?"retenue":"non retenue";
   if(dim==="edit")return l==="true"?"retouchée":"non retouchée";
   if(dim==="src")return SRC_FR[l]||l;
+  if(dim==="lbl")return LABEL_FR[l]||l;
   if(dim==="mode")return MODE_FR[l]||l;
   return l;
 }
@@ -1554,92 +1615,235 @@ function matrixReq(q){
     if(DIMS[d].kind==="range")req[f+"_ranges"]=DIMS[d].ranges().map(r=>({min:r[0],max:r[1],label:r[2]}));});
   return req;
 }
-function engineDriftOverlay(){
-  if(!ENG||TAB!=="library")return; const my=++OVSEQ;
-  engineLabels().then(()=>{
-    const q=engineQuery(); if(ENGMISS.length||!engineCan(S)||!document.getElementById("eng-drift"))return;
-    return engineCached({op:"drift",query:q}).then(r=>{
-      const el=document.getElementById("eng-drift"); if(my!==OVSEQ||!el)return;
-      const rows=r.years.map(y=>{const rt=y.average_rating.known,edK=y.edited_rate.known,rjK=y.rejected_rate.known;
-        return {y:y.year,n:y.photos,rt,rs:(y.average_rating.value||0)*rt,edK,ed:Math.round((y.edited_rate.value||0)*edK),rjK,rj:Math.round((y.rejected_rate.value||0)*rjK)};});
-      const idxOf=new Map(r.years.map((y,i)=>[y.year,i]));
-      el.innerHTML=driftHtml(rows,()=>keywordTable(r.keywords.map((k,i)=>({label:k.keyword,n:i})),
-        (i,y)=>r.keywords[i].per_year[idxOf.get(y)]||0,y=>r.years[idxOf.get(y)].keyword_known,rows.map(x=>x.y)));
+// ---- Mode moteur : blocs calculés par Sillage ---------------------------------
+// En mode moteur la page n'a pas le jeu de données : chaque bloc naît avec un emplacement
+// (« calcul en cours ») que engineOverlay() remplit avec la réponse du moteur pour les filtres
+// courants. Les filtres restent dans l'état S (indices du dictionnaire) : les clics, les vues
+// enregistrées et les puces fonctionnent comme avant.
+function lcard(kind,dim,extra){
+  return '<div class="card" data-eng="'+kind+'" data-dim="'+dim+'"><div class="eb"><p class="muted">calcul en cours&hellip;</p></div>'+(extra||'')+'</div>';
+}
+const DICTOF={type:"file_type",ctx:"context",subj:"subject",mode:"exposure_mode",style:"picture_style",src:"source",lbl:"color_label",kw:"keyword"};
+// Étiquette du moteur -> clé de filtre de la page (indice du dictionnaire, valeur, ou identifiant de dossier).
+function pageKey(dim,k){
+  if(dim==="cam"||dim==="lens"){const kind=dim==="cam"?"camera":"lens", arr=D.dict[kind]||[];
+    const i=arr.findIndex(p=>engineLabel(kind,p,true)===k); return i<0?null:i;}
+  if(DICTOF[dim]){const i=(D.dict[DICTOF[dim]]||[]).indexOf(k); return i<0?null:i;}
+  if(dim==="year"||dim==="month"||dim==="rate")return +k;
+  if(dim==="rej"||dim==="pick"||dim==="edit")return k==="true"?1:0;
+  if(dim==="folder"){const id=Object.keys(D.folders||{}).find(x=>D.folders[x]===k); return id===undefined?null:(isNaN(+id)?id:+id);}
+  return null;
+}
+function keyAndLabel(dim,engKey){
+  const k=pageKey(dim,engKey);
+  return k===null?{key:engKey,label:engLab(dim,engKey)}:{key:k,label:DIMS[dim].lab(k)};
+}
+function engRows(dim,rows){return rows.map(r=>{const x=keyAndLabel(dim,r.key);return {key:x.key,label:x.label,count:r.count};});}
+function pctS(t){return(!t||t.value===null||t.value===undefined||!t.known)?"-":(Math.round(t.value*1000)/10).toString().replace(".",",")+" %";}
+function avgS(t){return(!t||!t.known||t.value===null||t.value===undefined)?"-":t.value.toFixed(1).replace(".",",")+" ★";}
+function fillCat(el,dim,c){
+  const b=el.querySelector(".eb"); if(!b)return;
+  b.innerHTML=denom(c.known,c.total)+bars(engRows(dim,c.rows),{filterKey:dim,isOn:r=>S[dim].has(r.key)}); wireRows(b);
+}
+function rangeReq(dim,q){
+  return {op:"histogram",dim:ENGDIM[dim],query:q,ranges:DIMS[dim].ranges().map(r=>({min:r[0],max:r[1],label:r[2]}))};
+}
+function fillRng(el,dim,c){
+  const b=el.querySelector(".eb"); if(!b)return;
+  const rg=DIMS[dim].ranges();
+  const rows=(c.rows||[]).filter(r=>r.count>0).map(r=>{const x=rg.find(z=>z[2]===r.key)||[r.min,r.max,r.key];
+    return {label:r.key,count:r.count,k:[x[0],x[1],x[2]]};});
+  b.innerHTML=denom(c.known,c.total)+bars(rows,{filterKey:dim,isOn:r=>rangeOn(S[dim],r.k)}); wireRows(b);
+}
+function tilesHtml(r){
+  const t=(num,lab)=>'<div class="tile"><div class="number mono">'+num+'</div><div class="sub">'+lab+'</div></div>';
+  const period=(r.first&&r.last)?(String(r.first).slice(0,10)+" → "+String(r.last).slice(0,10)):"-";
+  return '<div class="grid">'+t(fr(r.photos),"Photos (périmètre courant)")+t(esc(period),"Période couverte")+
+    t(fr(r.cameras),"Boîtiers")+t(fr(r.lenses),"Objectifs")+t(fr(r.focal_lengths),"Focales distinctes")+
+    t(fr(r.exif_usable),"EXIF exploitable")+t(fr(r.incomplete),"Métadonnées incomplètes")+'</div>';
+}
+function statTilesHtml(r){
+  const m=k=>r[k]||{}, v=k=>m(k).value;
+  const t=(num,lab,kn)=>'<div class="tile"><div class="number mono">'+num+'</div><div class="sub">'+lab+' &middot; '+fr(kn)+' conn.</div></div>';
+  return '<div class="grid">'+
+    t(v("median_focal_length")==null?"-":Math.round(v("median_focal_length"))+" mm","Focale médiane",m("median_focal_length").known||0)+
+    t(v("median_aperture")==null?"-":"f/"+fmtF(v("median_aperture"),1),"Ouverture médiane",m("median_aperture").known||0)+
+    t(v("median_iso")==null?"-":fr(Math.round(v("median_iso"))),"ISO médian",m("median_iso").known||0)+
+    t(v("median_shutter_speed")==null?"-":fmtShutter(v("median_shutter_speed")),"Vitesse médiane",m("median_shutter_speed").known||0)+'</div>';
+}
+// Comparaison de deux ensembles : les lignes « bibliothèque » (note, retouche, rejet, mots-clés...).
+function libCompareEng(a,b){
+  if(!D.lib)return "";
+  const r=(l,x,y)=>'<tr><td class="muted">'+l+'</td><td>'+x+'</td><td>'+y+'</td></tr>';
+  const avg=s=>{const t=s.average_rating;return t&&t.known?avgS(t)+" ("+fr(t.known)+" notées)":"-";};
+  const rate=k=>s=>{const t=s[k];return pctS(t)+(t&&t.known?" ("+fr(t.known)+" conn.)":"");};
+  const top=(rows,f)=>(rows||[]).slice(0,3).map(x=>f(x.key)+" ("+fr(x.count)+")").join(", ")||"-";
+  const two=(l,f)=>r(l,f(a),f(b));
+  return two("Note moyenne",avg)+two("Retouchées",rate("edited_rate"))+two("Rejetées",rate("rejected_rate"))+
+    two("Retenues",rate("picked_rate"))+two("Avec mot-clé",rate("keyword_rate"))+
+    two("Étiquettes les plus fréquentes",s=>top(s.top_color_labels,k=>LABEL_FR[k]||k))+
+    two("Mots-clés les plus utilisés",s=>top(s.top_keywords,k=>k))+
+    two("Logiciels",s=>top(s.top_sources,k=>SRC_FR[k]||k));
+}
+function matrixHtml(r){
+  const ord=(dim,labels)=>{const ix=labels.map((_,i)=>i);
+    if(DIMS[dim].kind==="cat"&&!["year","month","rate"].includes(dim))
+      ix.sort((a,b)=>String(engLab(dim,labels[a])).localeCompare(String(engLab(dim,labels[b]))));
+    return ix;};
+  const ro=ord(MX.row,r.rows).slice(0,40), co=ord(MX.col,r.cols).slice(0,40);
+  let t='<div class="mx"><table><tr><th class="h">'+esc(DIMS[MX.row].label)+' \\ '+esc(DIMS[MX.col].label)+'</th>';
+  for(const c of co)t+='<th class="n">'+esc(engLab(MX.col,r.cols[c]))+'</th>'; t+='</tr>';
+  for(const i of ro){t+='<tr><td class="h">'+esc(engLab(MX.row,r.rows[i]))+'</td>';
+    for(const c of co){const cell=r.cells[i][c];t+='<td class="n">'+(cell.photos?engVal(MX.measure,cell):'·')+'</td>';}
+    t+='</tr>';}
+  t+='</table></div>';
+  if(r.rows.length>40||r.cols.length>40)t+='<p class="note">Affichage limité à 40 lignes/colonnes ; affinez les filtres.</p>';
+  return t+'<p class="note">Calculé par le moteur Sillage.</p>';
+}
+function fillDrift(el,r){
+  const rows=r.years.map(y=>{const rt=y.average_rating.known,edK=y.edited_rate.known,rjK=y.rejected_rate.known;
+    return {y:y.year,n:y.photos,rt,rs:(y.average_rating.value||0)*rt,edK,ed:Math.round((y.edited_rate.value||0)*edK),rjK,rj:Math.round((y.rejected_rate.value||0)*rjK)};});
+  const idxOf=new Map(r.years.map((y,i)=>[y.year,i]));
+  el.innerHTML=driftHtml(rows,()=>keywordTable(r.keywords.map((k,i)=>({label:k.keyword,n:i})),
+    (i,y)=>r.keywords[i].per_year[idxOf.get(y)]||0,y=>r.years[idxOf.get(y)].keyword_known,rows.map(x=>x.y)));
+}
+function libTilesHtml(s,o){
+  return '<div class="grid">'+
+    tl(fr(o.photos),"Photos (périmètre courant)")+
+    tl(pctOf(o.with_library,o.photos),"Avec sidecar ou XMP",fr(o.with_library)+" / "+fr(o.photos))+
+    tl(avgS(s.average_rating),"Note moyenne",fr((s.average_rating||{}).known||0)+" notées")+
+    tl(pctS(s.rejected_rate),"Rejetées",fr((s.rejected_rate||{}).known||0)+" conn.")+
+    tl(pctS(s.picked_rate),"Retenues",fr((s.picked_rate||{}).known||0)+" conn.")+
+    tl(pctS(s.edited_rate),"Retouchées",fr((s.edited_rate||{}).known||0)+" conn.")+
+    tl(pctS(s.keyword_rate),"Avec mot-clé",fr((s.keyword_rate||{}).known||0)+" conn.")+'</div>'+
+    '<p class="note">Une valeur absente d\'un sidecar reste inconnue : elle n\'entre ni dans le taux ni dans la moyenne '+
+    '(une photo sans note n\'est pas « 0 étoile »). Les copies d\'une même photo ne sont pas comptées à part.</p>';
+}
+function fillLt(el,r){
+  const dim=el.getAttribute("data-dim"), title=el.getAttribute("data-title"), lim=+el.getAttribute("data-limit");
+  const rows=r.rows.slice();
+  if(el.hasAttribute("data-bykey"))rows.sort((a,b)=>(+a.key)-(+b.key));
+  if(!rows.length){el.innerHTML='<p class="muted">aucune donn&eacute;e</p>';return;}
+  const body=rows.map(x=>{const y=keyAndLabel(dim,x.key);
+    return '<tr class="click'+(S[dim].has(y.key)?" on":"")+'" data-f="'+dim+'" data-k="'+esc(JSON.stringify(y.key))+'">'+
+      '<td>'+esc(y.label)+'</td><td class="n mono">'+fr(x.photos)+'</td><td class="n mono">'+pctS(x.edited_rate)+
+      '</td><td class="n mono">'+pctS(x.rejected_rate)+'</td><td class="n mono">'+avgS(x.average_rating)+'</td></tr>';}).join("");
+  el.innerHTML='<table><tr><th>'+esc(title)+'</th><th class="n">Photos</th><th class="n">Retouchées</th><th class="n">Rejetées</th><th class="n">Note moy.</th></tr>'+body+'</table>'+
+    (r.total>lim?'<p class="note">Les '+lim+' plus fréquents ; affinez les filtres pour en voir d\'autres.</p>':'');
+  wireRows(el);
+}
+// Comparaison rapide : deux valeurs d'une dimension, chacune ajoutée aux filtres courants.
+function withDim(q,dim,v){
+  const c=JSON.parse(JSON.stringify(q)); c.filters=c.filters||{};
+  c.filters[ENGDIM[dim]]=[dim==="year"?+v:v]; return c;
+}
+function wireQuick(){
+  on("qcd","change",e=>{QC.dim=e.target.value||null;QC.a=QC.b=null;render();});
+  on("qca","change",e=>{QC.a=e.target.value||null;render();});
+  on("qcb","change",e=>{QC.b=e.target.value||null;render();});
+}
+function fillQuick(el,q){
+  const head=vals=>{
+    let h='<div class="controls"><label class="muted">Comparer par</label><select id="qcd"><option value="">-</option>'+
+      quickDims().map(d=>'<option value="'+d[0]+'"'+(QC.dim===d[0]?" selected":"")+'>'+d[1]+'</option>').join("")+'</select>';
+    if(QC.dim){
+      const sel=(id,cur)=>'<select id="'+id+'"><option value="">-</option>'+
+        vals.map(v=>'<option value="'+esc(v[0])+'"'+(cur===v[0]?" selected":"")+'>'+esc(v[1])+'</option>').join("")+'</select>';
+      h+='<span class="A">A</span>'+sel("qca",QC.a)+'<span class="B">B</span>'+sel("qcb",QC.b);
+    }
+    return h+'</div>';
+  };
+  if(!QC.dim){el.innerHTML=head([]);wireQuick();return Promise.resolve();}
+  return engineCached({op:"histogram",dim:ENGDIM[QC.dim],query:q}).then(c=>{
+    if(!el.isConnected)return;
+    const vals=c.rows.map(r=>[r.key,keyAndLabel(QC.dim,r.key).label]).sort((a,b)=>String(a[1]).localeCompare(String(b[1])));
+    const lab=v=>keyAndLabel(QC.dim,v).label;
+    if(!(QC.a&&QC.b)){el.innerHTML=head(vals);wireQuick();return;}
+    return engineCached({op:"compare",query_a:withDim(q,QC.dim,QC.a),query_b:withDim(q,QC.dim,QC.b)}).then(cmp=>{
+      if(!el.isConnected)return;
+      const mA=engMetrics(cmp.a), mB=engMetrics(cmp.b), r=(l,x,y)=>'<tr><td class="muted">'+l+'</td><td>'+x+'</td><td>'+y+'</td></tr>';
+      el.innerHTML=head(vals)+'<table><tr><th></th><th class="A">'+esc(lab(QC.a))+'</th><th class="B">'+esc(lab(QC.b))+'</th></tr>'+
+        r("Photos",fr(mA.n),fr(mB.n))+r("Focale médiane",mA.mf,mB.mf)+r("Ouverture médiane",mA.ma,mB.ma)+
+        r("ISO médian",mA.mi,mB.mi)+r("Vitesse médiane",mA.ms,mB.ms)+r("Top focales",mA.tf,mB.tf)+libCompareEng(cmp.a,cmp.b)+'</table>';
+      wireQuick();
     });
-  }).catch(()=>{});
+  });
 }
 function engineOverlay(){
-  if(!ENG||TAB!=="explore")return;
+  if(!ENG||(TAB!=="explore"&&TAB!=="library"))return;
   const my=++OVSEQ;
   engineLabels().then(()=>{
     if(my!==OVSEQ)return;
-    const q=engineQuery(); if(ENGMISS.length||!engineCan(S))return;
+    const q=engineQuery();
+    if(ENGMISS.length){   // un boîtier ou un objectif filtré n'existe pas côté moteur : le dire, ne rien inventer
+      if(LIGHT)document.querySelectorAll(".eb").forEach(b=>{b.innerHTML='<p class="note">Filtre sans équivalent dans le moteur : '+esc(ENGMISS.join(", "))+'</p>';});
+      return;
+    }
+    if(!engineCan(S))return;
     const jobs=[];
-    const st=document.getElementById("eng-stat");
-    if(st)jobs.push(engineCached({op:"summary",query:q}).then(r=>{
-      const m=k=>r[k]||{}, t=(num,lab,kn)=>'<div class="tile"><div class="number mono">'+num+'</div><div class="sub">'+lab+' &middot; '+fr(kn)+' conn.</div></div>';
-      const v=k=>m(k).value;
-      if(my!==OVSEQ||!document.getElementById("eng-stat"))return;
-      st.innerHTML='<div class="grid">'+
-        t(v("median_focal_length")==null?"-":Math.round(v("median_focal_length"))+" mm","Focale médiane",m("median_focal_length").known||0)+
-        t(v("median_aperture")==null?"-":"f/"+fmtF(v("median_aperture"),1),"Ouverture médiane",m("median_aperture").known||0)+
-        t(v("median_iso")==null?"-":fr(Math.round(v("median_iso"))),"ISO médian",m("median_iso").known||0)+
-        t(v("median_shutter_speed")==null?"-":fmtShutter(v("median_shutter_speed")),"Vitesse médiane",m("median_shutter_speed").known||0)+'</div>';
-    }));
-    const mx=document.getElementById("eng-mx");
+    // Un emplacement, une requête, une fonction de remplissage ; une réponse périmée est ignorée.
+    const job=(el,req,fn)=>{if(el)jobs.push(engineCached(req).then(r=>{if(my===OVSEQ&&el.isConnected)fn(el,r);}));};
+    const byId=id=>document.getElementById(id);
+    job(byId("eng-tiles"),{op:"overview",query:q},(e,r)=>{e.innerHTML=tilesHtml(r);});
+    job(byId("eng-stat"),{op:"summary",query:q},(e,r)=>{e.innerHTML=statTilesHtml(r);});
+    document.querySelectorAll('[data-eng="cat"]').forEach(el=>{const dim=el.getAttribute("data-dim");
+      job(el,{op:"histogram",dim:ENGDIM[dim],query:q},(e,c)=>fillCat(e,dim,c));});
+    document.querySelectorAll('[data-eng="rng"]').forEach(el=>{const dim=el.getAttribute("data-dim");
+      job(el,rangeReq(dim,q),(e,c)=>fillRng(e,dim,c));});
+    job(byId("eng-tf"),{op:"top_focals",query:q,limit:12},(e,r)=>{
+      e.innerHTML=bars(r.rows.map(x=>{const mm=parseInt(x.key,10);return {label:x.key,count:x.count,k:[mm-0.5,mm+0.5,mm+" mm"]};}),
+        {filterKey:"focal",isOn:r=>rangeOn(S.focal,r.k)});
+      wireRows(e);});
+    job(byId("eng-lcam"),{op:"histogram",dim:"camera",query:q},(e,c)=>{
+      e.innerHTML="Boîtiers associés&nbsp;: "+esc(c.rows.map(r=>pageLabel("camera",r.key)+" ("+r.count+")").join(", ")||"-");});
+    const mx=byId("eng-mx");
     if(mx&&MX.row!==MX.col&&ENGDIM[MX.row]&&ENGDIM[MX.col])
-      jobs.push(engineCached(matrixReq(q)).then(r=>{
-        if(my!==OVSEQ||!document.getElementById("eng-mx")||!r.rows.length)return;
-        const ord=(dim,labels)=>{const ix=labels.map((_,i)=>i);
-          if(DIMS[dim].kind==="cat"&&!["year","month","rate"].includes(dim))
-            ix.sort((a,b)=>String(engLab(dim,labels[a])).localeCompare(String(engLab(dim,labels[b]))));
-          return ix;};
-        const ro=ord(MX.row,r.rows).slice(0,40), co=ord(MX.col,r.cols).slice(0,40);
-        let t='<div class="mx"><table><tr><th class="h">'+esc(DIMS[MX.row].label)+' \\ '+esc(DIMS[MX.col].label)+'</th>';
-        for(const c of co)t+='<th class="n">'+esc(engLab(MX.col,r.cols[c]))+'</th>'; t+='</tr>';
-        for(const i of ro){t+='<tr><td class="h">'+esc(engLab(MX.row,r.rows[i]))+'</td>';
-          for(const c of co){const cell=r.cells[i][c];t+='<td class="n">'+(cell.photos?engVal(MX.measure,cell):'·')+'</td>';}
-          t+='</tr>';}
-        t+='</table></div>';
-        if(r.rows.length>40||r.cols.length>40)t+='<p class="note">Affichage limité à 40 lignes/colonnes ; affinez les filtres.</p>';
-        document.getElementById("eng-mx").innerHTML=t+'<p class="note">Calculé par le moteur Sillage.</p>';
-      }));
-    const gr=document.getElementById("eng-grp");
+      job(mx,matrixReq(q),(e,r)=>{
+        e.innerHTML=r.rows.length?matrixHtml(r):'<p class="muted">aucune donn&eacute;e pour ce croisement</p>';});
+    const gr=byId("eng-grp");
     if(gr&&GRP.a&&GRP.b&&engineCan(GRP.a)&&engineCan(GRP.b)){
       const qa=engineQuery(GRP.a), qb=engineQuery(GRP.b);
-      if(!ENGMISS.length)jobs.push(engineCached({op:"compare",query_a:qa,query_b:qb}).then(r=>{
-        if(my!==OVSEQ||!document.getElementById("eng-grp"))return;
-        document.getElementById("eng-grp").innerHTML=grpTable(engMetrics(r.a),engMetrics(r.b))+'<p class="note">Calculé par le moteur Sillage.</p>';
-      }));
+      if(!ENGMISS.length)job(gr,{op:"compare",query_a:qa,query_b:qb},(e,r)=>{
+        e.innerHTML=grpTable(engMetrics(r.a),engMetrics(r.b),libCompareEng(r.a,r.b))+'<p class="note">Calculé par le moteur Sillage.</p>';});
     }
-    const tl=document.getElementById("eng-tl");
-    if(tl)jobs.push(engineCached({op:"timeline",query:q}).then(r=>{
-      if(my!==OVSEQ||!document.getElementById("eng-tl"))return;
-      if(!r.cameras.length||!r.first_year){tl.innerHTML=timelineHtml(null);return;}
-      tl.innerHTML=timelineHtml({y0:r.first_year,y1:r.last_year,rows:r.cameras.map(c=>({name:engLab("cam",c.camera),count:c.shots,
-        years:new Set(c.years),p:(c.first&&c.last)?(c.first+"→"+c.last):""}))});
-    }));
-    if(document.getElementById("map")||document.getElementById("eng-top")){
+    job(byId("eng-tl"),{op:"timeline",query:q},(e,r)=>{
+      if(!r.cameras.length||!r.first_year){e.innerHTML=timelineHtml(null);return;}
+      e.innerHTML=timelineHtml({y0:r.first_year,y1:r.last_year,rows:r.cameras.map(c=>({name:engLab("cam",c.camera),count:c.shots,
+        years:new Set(c.years),p:(c.first&&c.last)?(c.first+"→"+c.last):""}))});});
+    const qc=byId("eng-qc"); if(qc)jobs.push(fillQuick(qc,q));
+    const lt=byId("eng-libtiles");
+    if(lt)jobs.push(Promise.all([engineCached({op:"summary",query:q}),engineCached({op:"overview",query:q})]).then(([s2,o])=>{
+      if(my===OVSEQ&&lt.isConnected)lt.innerHTML=libTilesHtml(s2,o);}));
+    document.querySelectorAll('[data-eng="lt"]').forEach(el=>{
+      job(el,{op:"breakdown",dim:ENGDIM[el.getAttribute("data-dim")],limit:+el.getAttribute("data-limit"),query:q},fillLt);});
+    job(byId("eng-drift"),{op:"drift",query:q},fillDrift);
+    if(byId("map")||byId("eng-top")){
       const F=snapFilters(); F.place=new Set(); const sig=mapSig();
       if(engineCan(F)){const qp=engineQuery(F);
         jobs.push(engineCached({op:"places",query:qp,step:PLACE_STEP}).then(r=>{
           if(my!==OVSEQ)return;
           const cells=new Map(); r.cells.forEach(c=>cells.set(c.lat_index+","+c.lon_index,c.photos));
-          MAPENG={sig,cells}; if(document.getElementById("map"))drawMap();
-          const top=document.getElementById("eng-top");
-          if(top)top.innerHTML=topPlaces([...cells.entries()].map(([k,count])=>({key:k,label:placeLab(k),count}))
-            .sort((a,b)=>b.count-a.count||String(a.label).localeCompare(String(b.label))));
+          MAPENG={sig,cells};
+          const den=byId("eng-mden"); if(den)den.innerHTML=denom(r.located,r.total);
+          const cv=byId("map"); if(cv&&LIGHT)cv.style.display=cells.size?"":"none";
+          const none=byId("eng-mnone"); if(none)none.style.display=cells.size?"none":"";
+          if(cv)drawMap();
+          const top=byId("eng-top");
+          if(top){top.innerHTML=topPlaces([...cells.entries()].map(([k,count])=>({key:k,label:placeLab(k),count}))
+            .sort((a,b)=>b.count-a.count||String(a.label).localeCompare(String(b.label))));wireRows(top);}
         }));}
     }
     return Promise.all(jobs);
-  }).catch(()=>{});   // le calcul local reste affiché
+  }).catch(e=>{   // le calcul local reste affiché ; en mode moteur, dire pourquoi un bloc reste vide
+    if(my===OVSEQ&&LIGHT)document.querySelectorAll(".eb,[id^=eng-]").forEach(b=>{if(/calcul en cours/.test(b.textContent))b.innerHTML='<p class="note">Le moteur n\'a pas répondu : '+esc(e&&e.message||e)+'</p>';});
+  });
 }
 
 // Sonde au chargement : les onglets n'apparaissent que si morfPhoto sait répondre.
 function probeEngine(){
-  engineCall({op:"describe"}).then(()=>{ENG=true;},()=>{ENG=false;}).then(()=>{
+  ENGP=engineCall({op:"describe"}).then(()=>{ENG=true;},()=>{ENG=false;}).then(()=>{
     document.querySelectorAll("#tabs .tab.eng").forEach(b=>b.style.display=ENG?"":"none");
-    if(ENG&&D)engineOverlay();});   // les données sont déjà là : le moteur répond après coup
+    if(ENG&&D&&!LIGHT)engineOverlay();});   // les données sont déjà là : le moteur répond après coup
 }
 
 // Badge de version : lit /status (comme la page MeteoHub) pour afficher la version
