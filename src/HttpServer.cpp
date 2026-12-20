@@ -532,6 +532,39 @@ void HttpServer::handleRequest(QTcpSocket* sock, const QByteArray& method,
             }
         }
     }
+    else if (path == "/photo/settings") {
+        // Reglages de morfPhoto exposes dans la page Photo (cadence de l'indexation automatique) : GET lit,
+        // POST ecrit. Relais vers /api/v1/settings de la photothèque choisie (?source=), sinon la configuree.
+        auto* module = m_registry
+            ? qobject_cast<PhotoAnalyticsModule*>(m_registry->firstOfType(QStringLiteral("photo")))
+            : nullptr;
+        if (!module) {
+            code = 503; reason = "Service Unavailable";
+            out = "{\"error\":\"aucun module 'photo' configure\"}";
+        } else if (method != "GET" && method != "POST") {
+            code = 405; reason = "Method Not Allowed";
+            out = "{\"error\":\"use GET or POST /photo/settings\"}";
+        } else {
+            QString source;
+            const int qm = rawPath.indexOf('?');
+            if (qm >= 0)
+                source = QUrlQuery(QString::fromUtf8(rawPath.mid(qm + 1)))
+                             .queryItemValue(QStringLiteral("source"), QUrl::FullyDecoded);
+            if (source.isEmpty())
+                source = module->sourceUrl();
+            int st = 0;
+            QString err;
+            const QByteArray res = module->relaySync(source, QStringLiteral("/api/v1/settings"),
+                                                     method == "POST", body, &st, &err);
+            if (st == 0) {
+                code = 502; reason = "Bad Gateway";
+                out = toJson(QJsonObject{{"error", err}});
+            } else {
+                if (st >= 400) { code = st; reason = "Error"; }
+                out = res;
+            }
+        }
+    }
     else if (path == "/photo/practice") {
         // Périmètre « boîtiers possédés » : GET pour le relire, POST pour l'enregistrer
         // dans l'état du service (modifiable depuis l'onglet Configuration).

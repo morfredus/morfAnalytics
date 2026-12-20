@@ -395,7 +395,8 @@ function reload(force){
   // postes fusionnés, morfPhoto ancien) : le jeu de données complet, calculé ici comme avant.
   const my=++reqSeq;
   $("#app").innerHTML='<p class="muted">Chargement des donn&eacute;es&hellip;</p>';
-  (ENGP||Promise.resolve()).then(()=>{
+  // La sonde vise la photothèque choisie (pas forcément la source configurée) et ne dure jamais plus de 8 s.
+  (ENGSRC===engineSource()&&ENGP?ENGP:probeEngine()).then(()=>{
     if(my!==reqSeq)return;
     const light=!force&&ENG===true&&SEL.size<=1;
     let qs=SEL.size?("?sources="+sourcesParam()):location.search;
@@ -879,9 +880,53 @@ const QC={dim:null,a:null,b:null};
 // multiple> qui « remonte » au clic) dans un conteneur défilable : cocher une case ne
 // re-rend PAS le panneau (le défilement reste en place), on met juste à jour l'état, la
 // persistance et le compteur.
+// ---- Indexation automatique de morfPhoto : cadence réglable, ou coupée --------------
+// Le réglage vit dans morfPhoto (son dossier d'état : valable sur tout système où il tourne) ;
+// la page le lit et l'écrit par le relais /photo/settings, elle n'en garde rien.
+function watchSection(){
+  return '<section class="card"><h2>Indexation automatique</h2>'+
+    '<p class="muted">Cadence à laquelle morfPhoto repasse sur les dossiers suivis pour garder le catalogue à jour. '+
+    'Une passe ne relit que ce qui a changé. Désactivée, l\'indexation ne se fait qu\'à la demande (PhotoHub).</p>'+
+    '<div id="idxset"><p class="muted">lecture du réglage&hellip;</p></div></section>';
+}
+const WATCH_PRESETS=[[0,"Désactivée (à la demande seulement)"],[900000,"Toutes les 15 minutes"],[1800000,"Toutes les 30 minutes"],
+  [3600000,"Toutes les heures"],[21600000,"Toutes les 6 heures"],[86400000,"Une fois par jour"]];
+function watchEvery(ms){
+  if(!(ms>0))return "désactivée";
+  if(ms%86400000===0)return ms===86400000?"une fois par jour":"tous les "+(ms/86400000)+" jours";
+  if(ms%3600000===0)return "toutes les "+(ms/3600000)+" h";
+  return "toutes les "+Math.round(ms/60000)+" min";
+}
+function loadWatch(){
+  const box=document.getElementById("idxset"); if(!box)return;
+  fetch("/photo/settings"+engineSource()).then(r=>r.json()).then(d=>{
+    const w=d&&d.watch; if(!w)throw new Error(d&&d.error||"réponse inattendue");
+    const el=document.getElementById("idxset"); if(!el)return;
+    const cur=w.interval_ms||0, minM=Math.round((w.min_ms||60000)/60000), maxM=Math.round((w.max_ms||604800000)/60000);
+    const known=WATCH_PRESETS.some(p=>p[0]===cur);
+    const opts=WATCH_PRESETS.map(p=>'<option value="'+p[0]+'"'+(known&&p[0]===cur?" selected":"")+'>'+p[1]+'</option>').join("")+
+      '<option value="custom"'+(known?"":" selected")+'>Personnalisée…</option>'+
+      '<option value="config">Valeur de la configuration du serveur ('+watchEvery(w.config_interval_ms)+')</option>';
+    el.innerHTML='<div class="controls"><select id="idxsel">'+opts+'</select>'+
+      '<span id="idxcust"'+(known?' style="display:none"':'')+'><input type="number" id="idxmin" min="'+minM+'" max="'+maxM+'" value="'+(cur>0?Math.round(cur/60000):60)+'" style="width:6rem"> min</span>'+
+      '<button class="btn" id="idxsave">Appliquer</button></div>'+
+      '<p class="muted" id="idxmsg">Actuellement : <b>'+watchEvery(cur)+'</b> ('+(w.overridden?"réglage fait depuis la page ou PhotoHub":"configuration du serveur")+').</p>';
+    const sel=document.getElementById("idxsel");
+    sel.addEventListener("change",()=>{document.getElementById("idxcust").style.display=sel.value==="custom"?"":"none";});
+    document.getElementById("idxsave").addEventListener("click",()=>{
+      let ms; if(sel.value==="config")ms=null; else if(sel.value==="custom")ms=Math.round(+document.getElementById("idxmin").value*60000); else ms=+sel.value;
+      fetch("/photo/settings"+engineSource(),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({watch:{interval_ms:ms}})})
+        .then(r=>r.json()).then(x=>{
+          if(x&&x.watch){loadWatch();return;}
+          const m=document.getElementById("idxmsg"); if(m)m.textContent="Refusé : "+(x&&(x.detail||x.error)||"réponse inattendue");
+        }).catch(e=>{const m=document.getElementById("idxmsg"); if(m)m.textContent="Échec : "+e;});
+    });
+  }).catch(e=>{const el=document.getElementById("idxset"); if(el)el.innerHTML='<p class="muted">Réglage indisponible ('+esc(e&&e.message||e)+'). Il demande morfPhoto 0.30.0 ou plus.</p>';});
+}
 function configPanel(){
   const cams=(D.dict.camera||[]).slice().sort((a,b)=>String(a).localeCompare(String(b)));
-  let h='<section class="card"><h2>Boîtiers possédés</h2>'
+  let h=watchSection();
+  h+='<section class="card"><h2>Boîtiers possédés</h2>'
     +'<p class="muted">Cochez le matériel que vous possédez réellement. Les analyses ne '
     +'compteront alors que vos boîtiers ; les autres (smartphone, boîtier emprunté à un '
     +'mariage, photos d\'autres photographes…) sont écartés. <b>Aucune coche = tous les '
@@ -944,6 +989,7 @@ function ownCountText(){
                         : ('0 coché - tous les boîtiers comptent ('+fr(total)+')');
 }
 function wireConfig(){
+  loadWatch();
   const el=$("#owncount"); if(el)el.textContent=ownCountText();
   const list=$("#ownlist");
   if(list) list.addEventListener("change",e=>{
@@ -1383,9 +1429,12 @@ let ENG=null;          // null = pas encore sondé, true/false = moteur disponib
 let ENGC={};           // réponses déjà reçues, par requête (vidé à chaque rechargement des données)
 let engSeq=0;
 function engineSource(){return SEL.size?"?source="+encodeURIComponent([...SEL][0]):"";}
-function engineCall(req){
+function engineCall(req,timeoutMs){
+  // `timeoutMs` : la sonde ne doit jamais retenir la page (un morfPhoto injoignable = repli sur le jeu complet).
+  const ctl=timeoutMs?new AbortController():null, timer=ctl?setTimeout(()=>ctl.abort(),timeoutMs):null;
   return fetch("/photo/analysis"+engineSource(),{method:"POST",headers:{"Content-Type":"application/json"},
-    body:JSON.stringify(Object.assign({v:1},req))}).then(r=>r.json()).then(d=>{
+    signal:ctl?ctl.signal:undefined,
+    body:JSON.stringify(Object.assign({v:1},req))}).then(r=>r.json()).finally(()=>{if(timer)clearTimeout(timer);}).then(d=>{
       if(d&&d.ok) return d.result;
       throw new Error(d&&d.error?(d.error.message||d.error):"réponse inattendue");});
 }
@@ -1840,8 +1889,10 @@ function engineOverlay(){
 }
 
 // Sonde au chargement : les onglets n'apparaissent que si morfPhoto sait répondre.
+let ENGSRC=null;   // source pour laquelle ENG a ete sonde
 function probeEngine(){
-  ENGP=engineCall({op:"describe"}).then(()=>{ENG=true;},()=>{ENG=false;}).then(()=>{
+  ENG=null; ENGSRC=engineSource();
+  ENGP=engineCall({op:"describe"},8000).then(()=>{ENG=true;},()=>{ENG=false;}).then(()=>{
     document.querySelectorAll("#tabs .tab.eng").forEach(b=>b.style.display=ENG?"":"none");
     if(ENG&&D&&!LIGHT)engineOverlay();});   // les données sont déjà là : le moteur répond après coup
 }
@@ -1862,7 +1913,6 @@ document.querySelectorAll("#tabs .tab").forEach(b=>{
 
 fetch("/status").then(r=>r.json()).then(s=>{const b=document.getElementById("vb");if(b)b.textContent=s.version?"v"+s.version:"";}).catch(()=>{});
 loadSources();
-probeEngine();
 </script>
 </body></html>)PAGE";
     return QByteArray(kPage);

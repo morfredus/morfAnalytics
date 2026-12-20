@@ -3,6 +3,16 @@
 Le format s'inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 et du [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [0.94.0] - 2026-12-20
+
+### Added
+
+- Photo page, **Configuration** tab: an "Indexation automatique" card changes how often morfPhoto indexes by itself, switches it off, or goes back to the server configuration (new relay `GET|POST /photo/settings` to morfPhoto 0.30.0 `/api/v1/settings`; the setting lives in morfPhoto, the page keeps nothing).
+
+### Fixed
+
+- The engine probe of the Photo page now targets the machine that is ticked (not the configured source) and gives up after 8 s: an unreachable configured morfPhoto no longer holds the page on "Chargement des données" for a minute, the full dataset path takes over.
+
 ## [0.93.0] - 2026-12-20
 
 ### Changed

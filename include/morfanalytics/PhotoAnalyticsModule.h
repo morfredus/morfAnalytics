@@ -87,6 +87,10 @@ public:
     // /api/v1/analysis. Renvoie la reponse JSON telle quelle ; vide + `error` si morfPhoto
     // est injoignable ou trop ancien (404).
     QByteArray analysisSync(const QString& sourceUrl, const QByteArray& request, bool* ok, QString* error) const;
+    // Relais generique vers une route de morfPhoto (GET sans corps, POST avec corps JSON). Sert au reglage de
+    // la cadence d'indexation (/api/v1/settings) : morfPhoto garde le reglage, morfAnalytics ne fait que passer.
+    QByteArray relaySync(const QString& sourceUrl, const QString& apiPath, bool post, const QByteArray& request,
+                         int* status, QString* error) const;
 
     // Postes morfPhoto CONNUS : sources déclarées (config) + découvertes par beacon
     // (capacité photo_index). [{ url, host, online, configured }]. La page /photo s'en

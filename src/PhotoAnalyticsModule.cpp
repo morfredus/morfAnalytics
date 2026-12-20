@@ -526,6 +526,45 @@ QByteArray PhotoAnalyticsModule::analysisSync(const QString& sourceUrl, const QB
     return out;
 }
 
+QByteArray PhotoAnalyticsModule::relaySync(const QString& sourceUrl, const QString& apiPath, bool post,
+                                           const QByteArray& request, int* status, QString* error) const {
+    if (status) *status = 0;
+    if (sourceUrl.isEmpty()) {
+        if (error) *error = QStringLiteral("source vide");
+        return {};
+    }
+    QString base = sourceUrl;
+    while (base.endsWith(QLatin1Char('/')))
+        base.chop(1);
+    QNetworkAccessManager nam;
+    QNetworkRequest req{QUrl(base + apiPath)};
+    req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+    req.setTransferTimeout(10000);
+    applyAuth(req, base);
+    QEventLoop loop;
+    QNetworkReply* reply = post ? nam.post(req, request) : nam.get(req);
+    QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+    QTimer guard;
+    guard.setSingleShot(true);
+    QObject::connect(&guard, &QTimer::timeout, &loop, &QEventLoop::quit);
+    guard.start(12000);
+    loop.exec();
+    if (reply->isRunning())
+        reply->abort();
+    // Un refus de morfPhoto (400 : valeur hors bornes) porte un corps JSON utile : on le rend tel quel.
+    const int http = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const QByteArray out = reply->readAll();
+    if (status) *status = http;
+    if (http == 0 || (reply->error() != QNetworkReply::NoError && out.isEmpty())) {
+        if (error) *error = isAuthFailure(reply) ? authFailureText(!apiKeyFor(base).isEmpty())
+                                                 : reply->errorString();
+        reply->deleteLater();
+        return {};
+    }
+    reply->deleteLater();
+    return out;
+}
+
 QJsonObject PhotoAnalyticsModule::fetchDatasetSync(const QString& sourceUrl, bool* ok,
                                                    QString* error) const {
     // Le dataset d'une vraie photothèque dépasse largement 8 s : un timeout trop
